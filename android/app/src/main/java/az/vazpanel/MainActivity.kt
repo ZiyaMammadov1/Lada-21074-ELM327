@@ -1,243 +1,260 @@
 package az.vazpanel
 
+import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.AlertDialog
+import android.bluetooth.BluetoothManager
+import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
-import android.text.SpannableStringBuilder
-import android.text.Spanned
-import android.text.style.ForegroundColorSpan
+import android.view.Gravity
+import android.view.View
 import android.view.WindowManager
 import android.widget.Button
+import android.widget.GridLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import java.text.SimpleDateFormat
-import java.util.Date
+import android.widget.Toast
 import java.util.Locale
-import kotlin.math.max
-import kotlin.math.min
-import kotlin.math.pow
-import kotlin.math.sin
-import kotlin.random.Random
 
-/**
- * VAZ Panel - DEMO versiya.
- * Masina qosulmur: PowerShell test proqramindaki demo melumatlarini 100 ms-den bir gosterir.
- * Iki rejim: standart OBD (Mode 01) ve VAZ-in oz KWP2000 bloku (21 01).
- */
 class MainActivity : Activity() {
-    private val green = Color.rgb(0x5f, 0xe3, 0x9a)
-    private val gray = Color.rgb(0x8a, 0x94, 0x9e)
-    private val cyan = Color.rgb(0x6c, 0xc4, 0xff)
-    private val yellow = Color.rgb(0xff, 0xd2, 0x4a)
-    private val red = Color.rgb(0xff, 0x7b, 0x8b)
+    private val bg = Color.rgb(14, 16, 19)
+    private val cardBg = Color.rgb(27, 31, 37)
+    private val ink = Color.rgb(238, 241, 243)
+    private val muted = Color.rgb(152, 162, 171)
+    private val ok = Color.rgb(95, 227, 154)
+    private val warn = Color.rgb(255, 210, 74)
+    private val bad = Color.rgb(255, 123, 139)
 
-    private val handler = Handler(Looper.getMainLooper())
-    private lateinit var screen: TextView
-    private lateinit var btnObd: Button
-    private lateinit var btnVaz: Button
-    private var vazMode = false
-    private var t = 0.0
-    private var temp = 86.0
-    private val rnd = Random(7)
-    private var prev: IntArray? = null
-    private val changedAt = LongArray(64)
-    private val clock = SimpleDateFormat("HH:mm:ss.S", Locale.US)
+    private class CardDef(val key: String, val label: String, val unit: String)
 
-    private val tick = object : Runnable {
-        override fun run() {
-            val started = System.currentTimeMillis()
-            t += 0.1
-            screen.text = if (vazMode) vazScreen() else obdScreen()
-            handler.postDelayed(this, max(0L, 100L - (System.currentTimeMillis() - started)))
-        }
+    private val defs = listOf(
+        CardDef("0C", "Dövr sayı", "dövr/dəq"),
+        CardDef("05", "Mühərrik temperaturu", "°C"),
+        CardDef("0D", "Sürət", "km/s"),
+        CardDef("volt", "Bort gərginliyi", "V"),
+        CardDef("lh", "Sərfiyyat", "L/saat"),
+        CardDef("l100", "Ani sərfiyyat", "L/100 km"),
+        CardDef("11", "Drossel", "%"),
+        CardDef("04", "Yüklənmə", "%"),
+        CardDef("10", "Hava sərfi", "q/san"),
+        CardDef("0E", "Alovlanma bucağı", "°"),
+        CardDef("14", "Lyambda 1", "V"),
+        CardDef("15", "Lyambda 2", "V"),
+        CardDef("06", "Qısamüddətli korr.", "%"),
+        CardDef("07", "Uzunmüddətli korr.", "%"),
+        CardDef("0F", "Daxil olan hava", "°C"),
+        CardDef("1F", "İşləmə vaxtı", "dəq:san"),
+    )
+
+    private val cards = mutableListOf<View>()
+    private val valueViews = HashMap<String, TextView>()
+    private lateinit var grid: GridLayout
+    private lateinit var pillPhone: TextView
+    private lateinit var pillEcu: TextView
+    private lateinit var deviceText: TextView
+    private lateinit var banner: TextView
+    private lateinit var milText: TextView
+    private lateinit var ecuText: TextView
+    private lateinit var logText: TextView
+    private var source: Source? = null
+    private val prefs by lazy { getSharedPreferences("vaz", MODE_PRIVATE) }
+
+    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+    private fun round(color: Int, r: Int = 14) = GradientDrawable().apply { setColor(color); cornerRadius = dp(r).toFloat() }
+    private fun label(size: Float, color: Int, bold: Boolean = false) = TextView(this).apply {
+        textSize = size; setTextColor(color)
+        if (bold) typeface = Typeface.DEFAULT_BOLD
     }
+    private fun f(x: Double, d: Int) = String.format(Locale.US, "%.${d}f", x)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        val root = LinearLayout(this).apply {
+        window.statusBarColor = bg
+
+        val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.BLACK)
-            setPadding(16, 16, 16, 16)
+            setPadding(dp(12), dp(12), dp(12), dp(24))
         }
-        val bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        btnObd = Button(this).apply { text = "OBD demo"; setOnClickListener { setMode(false) } }
-        btnVaz = Button(this).apply { text = "VAZ KWP demo"; setOnClickListener { setMode(true) } }
-        bar.addView(btnObd)
-        bar.addView(btnVaz)
-        screen = TextView(this).apply {
-            typeface = Typeface.MONOSPACE
-            textSize = 12f
-            setTextColor(green)
+
+        // baslik + cihaz secimi
+        val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        head.addView(label(24f, ink, true).apply { text = "VAZ Panel" }, LinearLayout.LayoutParams(0, -2, 1f))
+        head.addView(Button(this).apply { text = "Adapter"; setOnClickListener { pickDevice() } })
+        col.addView(head)
+
+        // qosulma statuslari
+        val pills = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        pillPhone = label(14f, ink, true).apply { setPadding(dp(12), dp(8), dp(12), dp(8)) }
+        pillEcu = label(14f, ink, true).apply { setPadding(dp(12), dp(8), dp(12), dp(8)) }
+        pills.addView(pillPhone, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(6) })
+        pills.addView(pillEcu, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(6) })
+        col.addView(pills, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+        deviceText = label(13f, muted).apply { setPadding(dp(2), dp(6), 0, dp(4)) }
+        col.addView(deviceText)
+        banner = label(14f, Color.rgb(60, 45, 5), true).apply {
+            text = "DEMO rejimi: məlumat saxtadır"; background = round(warn, 10)
+            setPadding(dp(12), dp(6), dp(12), dp(6)); visibility = View.GONE
         }
-        val scroll = ScrollView(this).apply { addView(screen) }
-        root.addView(bar)
-        root.addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
-        setContentView(root)
-        setMode(false)
-    }
+        col.addView(banner, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
 
-    override fun onResume() {
-        super.onResume()
-        handler.post(tick)
-    }
-
-    override fun onPause() {
-        super.onPause()
-        handler.removeCallbacks(tick)
-    }
-
-    private fun setMode(vaz: Boolean) {
-        vazMode = vaz
-        prev = null
-        btnObd.alpha = if (vaz) 0.5f else 1f
-        btnVaz.alpha = if (vaz) 1f else 0.5f
-    }
-
-    // ---------- komekciler ----------
-    private fun SpannableStringBuilder.put(s: String, c: Int): SpannableStringBuilder {
-        val start = length
-        append(s)
-        setSpan(ForegroundColorSpan(c), start, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-        return this
-    }
-
-    private fun SpannableStringBuilder.line(s: String, c: Int = green) = put(s + "\n", c)
-
-    private fun SpannableStringBuilder.row(name: String, value: String, unit: String, c: Int = green) =
-        line(String.format(Locale.US, "  %-32s%16s %s", name, value, unit), c)
-
-    private fun f(v: Double, d: Int) = String.format(Locale.US, "%.${d}f", v)
-    private fun j(x: Double) = (rnd.nextDouble() - 0.5) * 2 * x
-    private fun phase() = max(0.0, sin(t / 2)).pow(2)   // 0 = bos gedis, 1 = tam qaz
-    private fun now() = clock.format(Date())
-
-    // ---------- OBD demo ----------
-    private fun obdScreen(): CharSequence {
-        val s = phase()
-        val open = s > 0.85
-        temp = min(96.0, temp + 0.01)
-        val rpm = (800 + 2200 * s + j(12.0)).toInt()
-        val speed = (55 * s).toInt()
-        val maf = 2.7 + 38 * s + j(0.1)
-        val run = (754 + t).toInt()
-        val lh = maf * 3600 / (14.7 * 745)
-
-        val sb = SpannableStringBuilder()
-        sb.line("VAZ OBD test  (DEMO: saxta melumat)", cyan)
-        sb.line("ECU: Yanvar 7.2 (demo)", cyan)
-        sb.line("ECU: Hisse nomresi: 2111-1411020-81 (demo)", cyan)
-        sb.line("[PC<->ELM] OK  ELM327 v2.1   [ELM<->Masin] OK  ISO 14230-4 (KWP FAST)")
-        sb.line("Desteklenen PID-ler: 01 03 04 05 06 07 0C 0D 0E 0F 10 11 13 14 15 1C 1F 20 21", gray)
-        sb.line("Check Engine (MIL): YANIR   Xetalar: P0505", red)
-        sb.line("")
-        sb.row("Dovr sayi", "$rpm", "dov/deq")
-        sb.row("Suret", "$speed", "km/s")
-        sb.row("Drossel", "${(4 + 70 * s).toInt()}", "%")
-        sb.row("Yuklenme", "${(22 + 60 * s).toInt()}", "%")
-        sb.row("Hava serfi", f(maf, 2), "q/san")
-        sb.row("Lyambda 1 (katalizatordan evvel)", if (open) "0.86" else f(0.5 + 0.38 * sin(t * 6), 2), "V")
-        sb.row("Alovlanma bucagi", f(13 + 18 * s - if (open) 6 else 0, 1), "der")
-        sb.row("Lyambda 2 (katalizatordan sonra)", f(0.66 + j(0.02), 2), "V")
-        sb.row("Qisamuddetli yanacaq korr.", if (open) "0.0" else f(3 * sin(t * 1.3), 1), "%")
-        sb.row("Uzunmuddetli yanacaq korr.", "4.7", "%")
-        sb.row("Muherrik temperaturu", "${temp.toInt()}", "C")
-        sb.row("Daxil olan hava temp.", "31", "C")
-        sb.row("Yanacaq sistemi", if (open) "aciq dovre: yuk" else "qapali dovre: lyambda", "")
-        sb.row("Muherrik isleyir", String.format(Locale.US, "%d:%02d", run / 60, run % 60), "deq:san")
-        sb.row("MIL yananda gedilen yol", "37", "km")
-        sb.row("Serfiyyat (hesablanan)", f(lh, 2), "L/saat", yellow)
-        sb.row("Ani serfiyyat (hesablanan)", if (speed > 3) f(lh / speed * 100, 1) else "--", "L/100 km", yellow)
-        sb.row("Bort gerginliyi (adapter)", f(14.1 + j(0.05), 1), "V")
-        sb.line("  yenilendi: ${now()}", gray)
-        return sb
-    }
-
-    // ---------- VAZ KWP demo (21 01 bloku) ----------
-    private class M(val n: String, val o: Int, val len: Int, val u: String, val fn: (Int) -> String)
-
-    // DIQQET: ofsetler numunedir (vaz-map.csv ile eyni), real ECU ile yoxlanmayib.
-    private val map = listOf(
-        M("Muherrik temperaturu", 1, 1, "C") { "${it - 40}" },
-        M("Drossel", 2, 1, "%") { "$it" },
-        M("Dovr sayi", 3, 1, "dov/deq") { "${it * 40}" },
-        M("Arzu olunan bos gedis dovru", 4, 1, "dov/deq") { "${it * 10}" },
-        M("RXX veziyyeti", 5, 1, "addim") { "$it" },
-        M("Alovlanma bucagi", 6, 1, "der") { f(it / 2.0, 1) },
-        M("Suret", 7, 1, "km/s") { "$it" },
-        M("Bort gerginliyi", 8, 1, "V") { f(it / 10.0, 1) },
-        M("Lyambda zondu", 9, 1, "V") { f(it / 200.0, 2) },
-        M("Forsunka vurma vaxti", 10, 2, "ms") { f(it / 125.0, 2) },
-        M("Hava serfi", 12, 2, "kq/saat") { f(it / 10.0, 1) },
-        M("Silindrin hava ile dolmasi", 14, 2, "mq/takt") { f(it / 10.0, 1) },
-        M("Saatliq serfiyyat", 16, 2, "L/saat") { f(it / 50.0, 2) },
-        M("Detonasiya korreksiyasi", 18, 1, "der") { f(it / 10.0, 1) },
-        M("Yanacaq adaptasiyasi", 19, 1, "emsal") { f(it / 128.0, 2) },
-        M("Daxil olan hava temp.", 20, 1, "C") { "${it - 40}" },
-    )
-
-    private fun put16(b: IntArray, o: Int, v: Double) {
-        val x = v.toInt()
-        b[o] = x and 255
-        b[o + 1] = (x shr 8) and 255
-    }
-
-    private fun vazBlock(): IntArray {
-        val s = phase()
-        val rpm = 800 + 2200 * s + j(12.0)
-        val b = IntArray(40)
-        b[0] = 0x41
-        b[1] = 135
-        b[2] = (4 + 70 * s).toInt()
-        b[3] = (rpm / 40).toInt()
-        b[4] = 80
-        b[5] = (32 + 25 * s).toInt()
-        b[6] = ((13 + 18 * s) * 2).toInt()
-        b[7] = (55 * s).toInt()
-        b[8] = 141 + rnd.nextInt(-1, 2)
-        b[9] = (100 + 76 * sin(t * 6)).toInt()
-        put16(b, 10, (2.7 + 7 * s) * 125)
-        put16(b, 12, (9.5 + 150 * s) * 10)
-        put16(b, 14, (98 + 320 * s) * 10)
-        put16(b, 16, (0.75 + 17.7 * s) * 50)
-        b[18] = (15 * max(0.0, s - 0.85) / 0.15).toInt()
-        b[19] = 133
-        b[20] = 71
-        for (i in 21 until 40) b[i] = (0x10 + (i - 21) * 7) % 256
-        return b
-    }
-
-    private fun vazScreen(): CharSequence {
-        val b = vazBlock()
-        val sb = SpannableStringBuilder()
-        sb.line("VAZ KWP rejimi  (DEMO: saxta melumat)", cyan)
-        sb.line("ECU: 2111-1411020-81 (demo)  proqram J7ES-DEMO", cyan)
-        sb.line("[PC<->ELM] OK   [ELM<->ECU] OK  KWP2000 fiziki: 81 10 F1, sessiya 10 81")
-        sb.line("Xetalar (VAZ): P0505", red)
-        sb.line("Blok 21 01: ${b.size} bayt   xerite YOXLANMAYIB (numune)", gray)
-        sb.line("")
-        for (m in map) {
-            val x = if (m.len == 2) b[m.o] + 256 * b[m.o + 1] else b[m.o]
-            sb.line(String.format(Locale.US, "  %-30s%10s %-8s [%d]", m.n, m.fn(x), m.u, m.o))
-        }
-        sb.line("")
-        sb.line("  Xam blok (sari = son 1 saniyede deyisib):", gray)
-        val nowMs = System.currentTimeMillis()
-        val p = prev
-        for (r in b.indices step 16) {
-            sb.put(String.format(Locale.US, "  %02d: ", r), gray)
-            for (i in r until min(r + 16, b.size)) {
-                if (p != null && p[i] != b[i]) changedAt[i] = nowMs
-                sb.put(String.format(Locale.US, "%02X ", b[i]), if (nowMs - changedAt[i] < 1000) yellow else gray)
+        // deyer kartlari
+        grid = GridLayout(this)
+        for (d in defs) {
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = round(cardBg)
+                setPadding(dp(14), dp(12), dp(14), dp(12))
             }
-            sb.put("\n", gray)
+            card.addView(label(13f, muted).apply { text = d.label })
+            val v = label(32f, ink, true).apply { text = "--" }
+            card.addView(v)
+            card.addView(label(12f, muted).apply { text = d.unit })
+            valueViews[d.key] = v
+            cards += card
         }
-        prev = b
-        sb.line("  yenilendi: ${now()}", gray)
-        return sb
+        layoutGrid(resources.configuration.orientation)
+        col.addView(grid)
+
+        // Check Engine, ECU, jurnal
+        milText = label(16f, ink, true).apply { background = round(cardBg); setPadding(dp(14), dp(12), dp(14), dp(12)) }
+        col.addView(milText, LinearLayout.LayoutParams(-1, -2).apply { setMargins(dp(5), dp(10), dp(5), 0) })
+        ecuText = label(14f, ink).apply { background = round(cardBg); setPadding(dp(14), dp(12), dp(14), dp(12)) }
+        col.addView(ecuText, LinearLayout.LayoutParams(-1, -2).apply { setMargins(dp(5), dp(10), dp(5), 0) })
+        col.addView(label(13f, muted).apply { text = "Jurnal"; setPadding(dp(6), dp(14), 0, dp(4)) })
+        logText = label(12f, muted).apply { typeface = Typeface.MONOSPACE; setPadding(dp(6), 0, dp(6), 0) }
+        col.addView(logText)
+
+        setContentView(ScrollView(this).apply { setBackgroundColor(bg); addView(col) })
+        render(Snap())
+
+        when (val saved = prefs.getString("dev", null)) {
+            null -> pickDevice()
+            "demo" -> start(DemoSource(::render))
+            else -> if (hasBtPerm()) startDevice(saved) else pickDevice()
+        }
+    }
+
+    private fun layoutGrid(orientation: Int) {
+        grid.removeAllViews()
+        grid.columnCount = if (orientation == Configuration.ORIENTATION_LANDSCAPE) 4 else 2
+        for (c in cards) {
+            val lp = GridLayout.LayoutParams(GridLayout.spec(GridLayout.UNDEFINED), GridLayout.spec(GridLayout.UNDEFINED, 1f))
+            lp.width = 0
+            lp.setMargins(dp(5), dp(5), dp(5), dp(5))
+            grid.addView(c, lp)
+        }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        layoutGrid(newConfig.orientation)
+    }
+
+    override fun onDestroy() {
+        source?.stopSource()
+        super.onDestroy()
+    }
+
+    // ---------- Bluetooth ----------
+    private fun hasBtPerm() = Build.VERSION.SDK_INT < 31 ||
+        checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) pickDevice()
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun pickDevice() {
+        if (!hasBtPerm()) { requestPermissions(arrayOf(Manifest.permission.BLUETOOTH_CONNECT), 1); return }
+        val adapter = getSystemService(BluetoothManager::class.java)?.adapter
+        val devs = if (adapter != null && adapter.isEnabled) adapter.bondedDevices.toList() else emptyList()
+        if (adapter == null || !adapter.isEnabled) toast("Bluetooth söndürülüb. Onu açın və yenidən 'Adapter' düyməsini basın.")
+        else if (devs.isEmpty()) toast("Cütləşdirilmiş cihaz yoxdur. Telefonun Bluetooth ayarlarında OBDII adapterini cütləşdirin (PIN 1234).")
+        val names = devs.map { "${it.name ?: "Adsız"}  (${it.address})" } + "Demo rejimi (saxta məlumat)"
+        AlertDialog.Builder(this)
+            .setTitle("OBD adapterini seçin")
+            .setItems(names.toTypedArray()) { _, i ->
+                if (i == devs.size) {
+                    prefs.edit().putString("dev", "demo").apply()
+                    start(DemoSource(::render))
+                } else {
+                    prefs.edit().putString("dev", devs[i].address).apply()
+                    startDevice(devs[i].address)
+                }
+            }
+            .show()
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun startDevice(address: String) {
+        val adapter = getSystemService(BluetoothManager::class.java)?.adapter
+        if (adapter == null || !adapter.isEnabled) { toast("Bluetooth söndürülüb"); return }
+        start(ElmSource(adapter.getRemoteDevice(address), ::render))
+    }
+
+    private fun start(src: Source) {
+        source?.stopSource()
+        source = src
+        src.start()
+    }
+
+    private fun toast(m: String) = Toast.makeText(this, m, Toast.LENGTH_LONG).show()
+
+    // ---------- ekran ----------
+    private fun pill(v: TextView, name: String, l: Link) {
+        v.text = name + "\n" + when (l) { Link.OK -> "qoşulub"; Link.TRYING -> "qoşulur…"; Link.NO -> "yoxdur" }
+        v.background = round(when (l) { Link.OK -> Color.rgb(24, 77, 51); Link.TRYING -> Color.rgb(84, 66, 14); Link.NO -> Color.rgb(84, 28, 36) }, 12)
+    }
+
+    private fun set(key: String, text: String?, color: Int = ink) {
+        val v = valueViews[key] ?: return
+        v.text = text ?: "--"
+        v.setTextColor(if (text == null) muted else color)
+    }
+
+    private fun render(s: Snap) {
+        banner.visibility = if (s.demo) View.VISIBLE else View.GONE
+        pill(pillPhone, "Telefon ↔ ELM327", s.phone)
+        pill(pillEcu, "ELM327 ↔ ECU", s.ecu)
+        deviceText.text = listOf(s.device, s.elm, s.proto).filter { it.isNotBlank() }.joinToString("  ·  ")
+
+        val v = s.values
+        val rpm = v["0C"]
+        for (p in PIDS) set(p.id, v[p.id]?.let { f(it, p.dp) })
+
+        v["05"]?.let { set("05", f(it, 0), if (it > 105) bad else if (it > 100) warn else ok) }
+        v["1F"]?.let { val sec = it.toInt(); set("1F", String.format(Locale.US, "%d:%02d", sec / 60, sec % 60)) }
+
+        val volt = s.volt?.let { Regex("[0-9]+\\.?[0-9]*").find(it)?.value?.toDoubleOrNull() }
+        set("volt", volt?.let { f(it, 1) }, when {
+            volt == null -> ink
+            volt < 12.0 -> bad
+            rpm != null && rpm > 400 && (volt < 13.2 || volt > 14.8) -> warn
+            else -> ok
+        })
+
+        val lh = v["10"]?.let { it * 3600 / (14.7 * 745) }
+        val speed = v["0D"]
+        set("lh", lh?.let { f(it, 2) })
+        set("l100", if (lh != null && speed != null && speed > 3) f(lh / speed * 100, 1) else null)
+
+        val mil = when (s.mil) { true -> "Check Engine: YANIR"; false -> "Check Engine: sönük"; null -> "Check Engine: --" }
+        val dtc = if (s.dtcs.isEmpty()) "Xəta kodu yoxdur" else "Xəta kodları: " + s.dtcs.joinToString(", ")
+        milText.text = listOfNotNull(mil, dtc, s.fuelSys?.let { "Yanacaq sistemi: $it" }).joinToString("\n")
+        milText.setTextColor(when (s.mil) { true -> bad; false -> ok; null -> muted })
+
+        ecuText.text = (s.ecuId.map { "ECU: $it" } +
+            "Dəstəklənən PID-lər: ${s.supported.ifBlank { "--" }}" +
+            "Yenilənmə dövrü: ${s.cycleMs} ms").joinToString("\n")
+        logText.text = s.log.joinToString("\n")
     }
 }
