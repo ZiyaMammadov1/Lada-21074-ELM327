@@ -20,13 +20,18 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        dash = DashView(this, onAdapter = { pickDevice() }, onClear = {
+        dash = DashView(this, onAdapter = { pickDevice() }, onReconnect = { reconnect() }, onClear = {
             toast("Tətbiq yalnız oxuyur: ECU-ya heç nə yazılmır, ona görə xətalar buradan silinmir.")
         })
         dash.screen = prefs.getInt("screen", 0)
         setContentView(dash)
         hideBars()
 
+        reconnect()
+    }
+
+    // Secilmis adapterle (ve ya demo ile) qosulmani sifirdan baslatir.
+    private fun reconnect() {
         when (val saved = prefs.getString("dev", null)) {
             null -> pickDevice()
             "demo" -> start(DemoSource(::render))

@@ -30,7 +30,12 @@ class Smooth {
  * Butun panel bir View-da cekilir: dizayn olculeri 844x390 vahiddir,
  * ekrana gore miqyaslanir. Ekranlar: 0 Panel, 1 Sensor, 2 Diaqnoz.
  */
-class DashView(ctx: Context, private val onAdapter: () -> Unit, private val onClear: () -> Unit) : View(ctx) {
+class DashView(
+    ctx: Context,
+    private val onAdapter: () -> Unit,
+    private val onReconnect: () -> Unit,
+    private val onClear: () -> Unit,
+) : View(ctx) {
     private val W = 844f
     private val H = 390f
     var screen = 0
@@ -72,6 +77,13 @@ class DashView(ctx: Context, private val onAdapter: () -> Unit, private val onCl
     private var k = 1f; private var ox = 0f; private var oy = 0f
     private val btn = RectF()
 
+    // qosulma konsolu
+    private var conOpen = true
+    private var conX = 0f
+    private var shown = 0f
+    private var hideAt = 0L
+    private val cClose = RectF(); private val cRe = RectF(); private val cDev = RectF()
+
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
     private val tp = Paint(Paint.ANTI_ALIAS_FLAG)
     private val rf = RectF()
@@ -85,11 +97,24 @@ class DashView(ctx: Context, private val onAdapter: () -> Unit, private val onCl
 
     // ================= melumat =================
     fun update(s: Snap) {
-        val prevHead = snap.log.firstOrNull()
+        val prevTotal = snap.conTotal
+        val prevState = snap.conState
         snap = s
         val now = System.currentTimeMillis()
         lastSnapAt = now
+
+        // konsol: yeni menbe (yeniden qosulma) -> sifirdan
+        val fresh = s.conTotal < prevTotal
+        if (fresh) { shown = 0f; conOpen = true; hideAt = 0L }
+        val newCount = (s.conTotal - (if (fresh) 0 else prevTotal)).coerceIn(0, s.console.size)
+        for (l in s.console.takeLast(newCount)) {
+            if (l.kind == LK.OK || l.kind == LK.WARN || l.kind == LK.ERR) addJournal("${hms.format(Date(now))} ${l.text.trim()}")
+        }
+        if (s.conState != 2) hideAt = 0L
+        if (prevState == 2 && s.conState != 2) conOpen = true   // elaqe itdi -> konsol yeniden acilir
+
         val v = s.values
+
         fun tg(sm: Smooth, id: String) { v[id]?.let { sm.set(it.toFloat()) } }
         tg(rpm, "0C"); tg(spd, "0D"); tg(temp, "05"); tg(thr, "11"); tg(load, "04"); tg(maf, "10")
         tg(adv, "0E"); tg(lam1, "14"); tg(lam2, "15"); tg(stft, "06"); tg(ltft, "07"); tg(iat, "0F")
@@ -109,8 +134,6 @@ class DashView(ctx: Context, private val onAdapter: () -> Unit, private val onCl
         if (sp != null) maxSpd = max(maxSpd, sp.toFloat())
         v["1F"]?.let { upBase = it.toFloat(); upAt = now }
 
-        val head = s.log.firstOrNull()
-        if (head != null && head != prevHead) addJournal("${hms.format(Date(now))} $head")
         if (s.ecu == Link.OK && now - lastJournal > 2700) {
             addJournal("${hms.format(Date(now))} yeniləndi · dövr: ${s.cycleMs} ms")
             lastJournal = now
@@ -135,6 +158,17 @@ class DashView(ctx: Context, private val onAdapter: () -> Unit, private val onCl
     }
 
     private fun step(dt0: Float) {
+        // konsol: surusme, setirlerin bir-bir dusmesi, ugurdan 3 san sonra gizlenme
+        val total = snap.conTotal.toFloat()
+        shown = if (reduce) total else min(total, max(shown + dt0 / 0.12f, total - 12f))
+        val tgt = if (conOpen && screen == 0) 1f else 0f
+        conX = if (reduce) tgt else conX + (tgt - conX) * (1f - exp(-dt0 / 0.1f))
+        val nowMs = System.currentTimeMillis()
+        if (snap.conState == 2 && conOpen && shown >= total && hideAt == 0L) {
+            hideAt = nowMs + 3000
+            if (reduce) postDelayed({ invalidate() }, 3100)
+        }
+        if (hideAt > 0L && nowMs >= hideAt) { conOpen = false; hideAt = -1L }
         val dt = if (reduce) 0f else dt0
         for (s in all) s.step(dt0, reduce)
         t += dt
@@ -169,7 +203,7 @@ class DashView(ctx: Context, private val onAdapter: () -> Unit, private val onCl
         drawRail(c)
         drawHeader(c)
         when (screen) {
-            0 -> drawPanel(c)
+            0 -> { drawPanel(c); drawConsole(c) }
             1 -> drawSensors(c)
             else -> drawDiag(c)
         }
@@ -248,17 +282,19 @@ class DashView(ctx: Context, private val onAdapter: () -> Unit, private val onCl
     }
 
     // ---------- ust zolaq ----------
-    private fun pill(c: Canvas, x: Float, label: String, l: Link): Float {
-        val (word, col) = when (l) {
-            Link.OK -> "qoşulub" to Pal.green
-            Link.TRYING -> "qoşulur…" to Pal.amber
-            Link.NO -> "yoxdur" to Pal.red
+    /** Iki merhelenin birlikde veziyyeti: gozleyir -> axtarilir -> qosulub, xetada YOX. */
+    private fun pill(c: Canvas, x: Float, label: String, a: St, b: St): Float {
+        val (word, col) = when {
+            a == St.ERR || b == St.ERR -> "YOX" to Pal.red
+            a == St.OK && b == St.OK -> "qoşulub" to Pal.green
+            a != St.WAIT || b != St.WAIT -> "axtarılır" to Pal.amber
+            else -> "gözləyir" to Pal.muted
         }
         val s = "$label $word"
-        val w = textW(s, 11.5f, bold) + 34f
+        val w = textW(s, 11f, bold) + 28f
         rr(c, x, 18f, x + w, 46f, 9f, withAlpha(col, 0.12f))
-        p.color = col; c.drawCircle(x + 13f, 32f, 3f, p)
-        text(c, s, x + 23f, 36f, 11.5f, col, bold)
+        p.color = col; c.drawCircle(x + 11f, 32f, 3f, p)
+        text(c, s, x + 19f, 36f, 11f, col, bold)
         return w
     }
 
@@ -267,9 +303,10 @@ class DashView(ctx: Context, private val onAdapter: () -> Unit, private val onCl
         when (screen) {
             0 -> {
                 titleEnd = 88f + text(c, "VAZ Panel", 88f, 40f, 22f, Pal.ink, bold)
-                var x = titleEnd + 16f
-                x += pill(c, x, "Telefon ↔ ELM327", snap.phone) + 8f
-                pill(c, x, "ELM327 ↔ ECU", snap.ecu)
+                var x = titleEnd + 12f
+                val st = snap.stages
+                x += pill(c, x, "Telefon ↔ ELM327", st[0], st[1]) + 6f
+                pill(c, x, "ELM327 ↔ ECU", st[2], st[3])
             }
             1 -> {
                 titleEnd = 88f + text(c, "Sensorlar", 88f, 40f, 22f, Pal.ink, bold)
@@ -286,15 +323,15 @@ class DashView(ctx: Context, private val onAdapter: () -> Unit, private val onCl
         val bw = textW(label, 13f, bold) + 30f
         btn.set(832f - bw, 16f, 832f, 48f)
         rr(c, btn.left, btn.top, btn.right, btn.bottom, 10f, android.graphics.Color.rgb(28, 32, 38))
-        p.style = Paint.Style.STROKE; p.strokeWidth = 1f; p.color = Pal.line
+        val hot = screen == 0 && conOpen
+        p.style = Paint.Style.STROKE; p.strokeWidth = if (hot) 1.6f else 1f; p.color = if (hot) Pal.amber else Pal.line
         c.drawRoundRect(btn, 10f, 10f, p)
         text(c, label, btn.centerX(), 37f, 13f, Pal.ink, bold, Paint.Align.CENTER)
 
         // CANLI + vaxt
         val (word, col) = when {
-            snap.demo -> "DEMO" to Pal.yellow
-            snap.ecu == Link.OK -> "CANLI" to Pal.green
-            snap.phone == Link.OK || snap.phone == Link.TRYING -> "QOŞULUR" to Pal.amber
+            snap.ecu == Link.OK -> (if (snap.demo) "CANLI · DEMO" else "CANLI") to Pal.green
+            snap.phone != Link.NO || snap.ecu != Link.NO || snap.stages.any { it == St.RUN } -> "QOŞULUR" to Pal.amber
             else -> "QOŞULMAYIB" to Pal.red
         }
         val time = if (lastSnapAt == 0L) "--:--:--" else hms.format(Date(lastSnapAt))
@@ -599,6 +636,96 @@ class DashView(ctx: Context, private val onAdapter: () -> Unit, private val onCl
         for ((i, l) in lines.withIndex()) text(c, fit(l, 10.5f, ew - 32f, mono), ex + 16f, 276f + i * 17f, 10.5f, Pal.ink, mono)
     }
 
+    // ================= Qosulma konsolu (yalniz Panel) =================
+    private val stageNames = arrayOf("Bluetooth", "Adapter", "Protokol", "ECU")
+
+    private fun lineColor(k: LK) = when (k) {
+        LK.HEAD -> Pal.blue
+        LK.INFO -> Pal.ink
+        LK.CMD -> Pal.purple
+        LK.RESP -> Pal.muted
+        LK.OK -> Pal.green
+        LK.WARN -> Pal.yellow
+        LK.ERR -> Pal.red
+    }
+
+    private fun smallBtn(c: Canvas, r: RectF, label: String) {
+        rr(c, r.left, r.top, r.right, r.bottom, 8f, android.graphics.Color.rgb(28, 32, 38))
+        p.style = Paint.Style.STROKE; p.strokeWidth = 1f; p.color = Pal.line
+        c.drawRoundRect(r, 8f, 8f, p)
+        text(c, label, r.centerX(), r.centerY() + 4.5f, 12f, Pal.ink, bold, Paint.Align.CENTER)
+    }
+
+    private fun drawConsole(c: Canvas) {
+        // qosulma bitene qeder arxadaki panel solgun qalir
+        if (snap.ecu != Link.OK) {
+            p.style = Paint.Style.FILL; p.color = withAlpha(Pal.bg, 0.55f)
+            c.drawRect(74f, 56f, W + ox / k + 2f, H + oy / k + 2f, p)
+        }
+        if (conX < 0.01f) return
+        val w = 482f
+        val x0 = 350f + (1f - conX) * (W - 350f + ox / k + 20f)
+        val y0 = 62f; val y1 = 378f
+
+        rr(c, x0, y0, x0 + w, y1, 14f, android.graphics.Color.rgb(10, 12, 15))
+        p.style = Paint.Style.STROKE; p.strokeWidth = 1f; p.color = Pal.line
+        rf.set(x0, y0, x0 + w, y1); c.drawRoundRect(rf, 14f, 14f, p)
+
+        // basliq
+        text(c, ">_", x0 + 16f, y0 + 27f, 13f, Pal.blue, mono)
+        val tw = text(c, "Qoşulma konsolu", x0 + 40f, y0 + 27f, 13.5f, Pal.ink, bold)
+        val (bt, bc) = when (snap.conState) {
+            2 -> "Qoşuldu" to Pal.green
+            1 -> "Xəta · yenidən cəhd" to Pal.red
+            else -> "Qoşulur…" to Pal.amber
+        }
+        val bx = x0 + 40f + tw + 8f
+        val bw = textW(bt, 11f, bold) + 14f
+        rr(c, bx, y0 + 12f, bx + bw, y0 + 32f, 6f, withAlpha(bc, 0.14f))
+        text(c, bt, bx + bw / 2, y0 + 26f, 11f, bc, bold, Paint.Align.CENTER)
+
+        cClose.set(x0 + w - 14f - 30f, y0 + 9f, x0 + w - 14f, y0 + 35f)
+        smallBtn(c, cClose, "✕")
+        val rw = textW("Yenidən qoşul", 12f, bold) + 22f
+        cRe.set(cClose.left - 6f - rw, y0 + 9f, cClose.left - 6f, y0 + 35f)
+        smallBtn(c, cRe, "Yenidən qoşul")
+
+        // 4 merhele + cihaz secimi
+        val dw = textW("Cihaz seç", 11.5f, bold) + 20f
+        cDev.set(x0 + w - 14f - dw, y0 + 46f, x0 + w - 14f, y0 + 70f)
+        rr(c, cDev.left, cDev.top, cDev.right, cDev.bottom, 7f, android.graphics.Color.rgb(28, 32, 38))
+        text(c, "Cihaz seç", cDev.centerX(), cDev.centerY() + 4f, 11.5f, soft, bold, Paint.Align.CENTER)
+        val sw = (cDev.left - 6f - (x0 + 14f) - 3 * 6f) / 4f
+        for (i in 0..3) {
+            val st = snap.stages[i]
+            val col = when (st) { St.WAIT -> Pal.dim; St.RUN -> Pal.amber; St.OK -> Pal.green; St.ERR -> Pal.red }
+            val sx = x0 + 14f + i * (sw + 6f)
+            rr(c, sx, y0 + 46f, sx + sw, y0 + 70f, 7f, withAlpha(col, 0.10f))
+            p.style = Paint.Style.STROKE; p.strokeWidth = 1f; p.color = withAlpha(col, 0.45f)
+            rf.set(sx, y0 + 46f, sx + sw, y0 + 70f); c.drawRoundRect(rf, 7f, 7f, p)
+            val a = if (st == St.RUN && !reduce) 0.3f + 0.7f * Icons.blink(t, 0.9f) else 1f
+            p.style = Paint.Style.FILL; p.color = withAlpha(col, a)
+            c.drawCircle(sx + 11f, y0 + 58f, 3f, p)
+            text(c, fit(stageNames[i], 11.5f, sw - 24f, med), sx + 19f, y0 + 62f, 11.5f, if (st == St.WAIT) Pal.muted else col, med)
+        }
+        p.style = Paint.Style.FILL; p.color = Pal.line
+        c.drawRect(x0 + 1f, y0 + 80f, x0 + w - 1f, y0 + 81f, p)
+
+        // log setirleri: bir-bir dusur, en yenisi asagida
+        val first = snap.conTotal - snap.console.size
+        val visible = (shown.toInt() - first).coerceIn(0, snap.console.size)
+        val lines = snap.console.take(visible).takeLast(12)
+        val lh = 16.5f
+        var y = y0 + 100f
+        for (l in lines) {
+            text(c, String.format(Locale.US, "%.1fs", l.t), x0 + 52f, y, 10.5f, Pal.dim, mono, Paint.Align.RIGHT)
+            text(c, fit(l.text, 10.5f, w - 74f, mono), x0 + 60f, y, 10.5f, lineColor(l.kind), mono)
+            y += lh
+        }
+        val cur = if (reduce) 1f else (if ((t * 2f).toInt() % 2 == 0) 1f else 0f)
+        if (cur > 0f) { p.style = Paint.Style.FILL; p.color = Pal.ink; c.drawRect(x0 + 60f, y - 10f, x0 + 66.5f, y + 2f, p) }
+    }
+
     // ================= toxunma =================
     override fun onTouchEvent(e: MotionEvent): Boolean {
         if (e.action == MotionEvent.ACTION_DOWN) return true
@@ -607,8 +734,17 @@ class DashView(ctx: Context, private val onAdapter: () -> Unit, private val onCl
         if (x < 72f) {
             for (i in 0..2) if (y >= navY[i] - 4f && y <= navY[i] + 62f) { screen = i; invalidate() }
         } else if (x >= btn.left - 6f && x <= btn.right + 6f && y >= btn.top - 8f && y <= btn.bottom + 8f) {
-            if (screen == 2) onClear() else onAdapter()
+            // Adapter: konsolu (yeniden) acir; Diaqnozda: Xetalari sil
+            if (screen == 2) onClear() else { screen = 0; conOpen = true; hideAt = if (snap.conState == 2) -1L else 0L }
+        } else if (screen == 0 && conX > 0.5f) {
+            fun hit(r: RectF) = x >= r.left - 4f && x <= r.right + 4f && y >= r.top - 6f && y <= r.bottom + 6f
+            when {
+                hit(cClose) -> conOpen = false
+                hit(cRe) -> { hideAt = 0L; onReconnect() }
+                hit(cDev) -> { hideAt = 0L; onAdapter() }
+            }
         }
+        invalidate()
         performClick()
         return true
     }
