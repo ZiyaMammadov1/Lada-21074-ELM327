@@ -1,0 +1,617 @@
+package az.vazpanel
+
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.Typeface
+import android.provider.Settings
+import android.view.MotionEvent
+import android.view.View
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sin
+
+/** Deyerin 0.9 san erzinde yumsaq kecidi (eksponensial). */
+class Smooth {
+    var v = 0f
+    var target = 0f
+    var seen = false
+    fun set(x: Float) { target = x; if (!seen) { v = x; seen = true } }
+    fun step(dt: Float, instant: Boolean) { v = if (instant) target else v + (target - v) * (1f - exp(-dt / 0.3f)) }
+}
+
+/**
+ * Butun panel bir View-da cekilir: dizayn olculeri 844x390 vahiddir,
+ * ekrana gore miqyaslanir. Ekranlar: 0 Panel, 1 Sensor, 2 Diaqnoz.
+ */
+class DashView(ctx: Context, private val onAdapter: () -> Unit, private val onClear: () -> Unit) : View(ctx) {
+    private val W = 844f
+    private val H = 390f
+    var screen = 0
+
+    private var snap = Snap()
+    private var lastSnapAt = 0L
+    private val ic = Icons()
+
+    // yumsaq deyerler
+    private val rpm = Smooth(); private val spd = Smooth(); private val temp = Smooth()
+    private val thr = Smooth(); private val load = Smooth(); private val volt = Smooth()
+    private val lph = Smooth(); private val l100 = Smooth(); private val maf = Smooth()
+    private val adv = Smooth(); private val lam1 = Smooth(); private val lam2 = Smooth()
+    private val stft = Smooth(); private val ltft = Smooth(); private val iat = Smooth()
+    private val all = listOf(rpm, spd, temp, thr, load, volt, lph, l100, maf, adv, lam1, lam2, stft, ltft, iat)
+    private var hasVolt = false
+    private var hasL100 = false
+    private var maxSpd = 0f
+    private var upBase = -1f
+    private var upAt = 0L
+
+    // animasiya fazalari
+    private var t = 0f
+    private var pPiston = 0f; private var pRoad = 0f; private var pAir = 0f; private var pDrop = 0f
+    private var pPump = 0f; private var fanRot = 0f; private var pSpark = 0f; private var pWave1 = 0f
+    private var pWave2 = 0f; private var pTrend = 0f; private var pIat = 0f; private var pHeat = 0f; private var pMilRoad = 0f
+    private var lastFrame = 0L
+
+    // jurnal
+    private val journal = ArrayList<String>()
+    private var lastJournal = 0L
+    private val hms = SimpleDateFormat("HH:mm:ss", Locale.US)
+
+    // hereketi azalt
+    private var reduce = false
+    private var reduceCheckedAt = 0L
+
+    // ekran miqyasi ve toxunma
+    private var k = 1f; private var ox = 0f; private var oy = 0f
+    private val btn = RectF()
+
+    private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val tp = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val rf = RectF()
+    private val reg = Typeface.create("sans-serif", Typeface.NORMAL)
+    private val med = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+    private val bold = Typeface.create("sans-serif", Typeface.BOLD)
+    private val mono = Typeface.MONOSPACE
+    private val soft = android.graphics.Color.rgb(190, 197, 206)
+
+    private fun f(x: Float, d: Int) = String.format(Locale.US, "%.${d}f", x)
+
+    // ================= melumat =================
+    fun update(s: Snap) {
+        val prevHead = snap.log.firstOrNull()
+        snap = s
+        val now = System.currentTimeMillis()
+        lastSnapAt = now
+        val v = s.values
+        fun tg(sm: Smooth, id: String) { v[id]?.let { sm.set(it.toFloat()) } }
+        tg(rpm, "0C"); tg(spd, "0D"); tg(temp, "05"); tg(thr, "11"); tg(load, "04"); tg(maf, "10")
+        tg(adv, "0E"); tg(lam1, "14"); tg(lam2, "15"); tg(stft, "06"); tg(ltft, "07"); tg(iat, "0F")
+
+        val vv = s.volt?.let { Regex("[0-9]+(\\.[0-9]+)?").find(it)?.value?.toFloatOrNull() }
+        hasVolt = vv != null
+        if (vv != null) volt.set(vv)
+
+        val m = v["10"]
+        val sp = v["0D"]
+        if (m != null) {
+            val lh = (m * 3600 / (14.7 * 745)).toFloat()
+            lph.set(lh)
+            hasL100 = sp != null && sp > 3
+            if (hasL100) l100.set(lh / sp!!.toFloat() * 100f)
+        } else hasL100 = false
+        if (sp != null) maxSpd = max(maxSpd, sp.toFloat())
+        v["1F"]?.let { upBase = it.toFloat(); upAt = now }
+
+        val head = s.log.firstOrNull()
+        if (head != null && head != prevHead) addJournal("${hms.format(Date(now))} $head")
+        if (s.ecu == Link.OK && now - lastJournal > 2700) {
+            addJournal("${hms.format(Date(now))} yeniləndi · dövr: ${s.cycleMs} ms")
+            lastJournal = now
+        }
+        invalidate()
+    }
+
+    private fun addJournal(line: String) {
+        journal += line
+        while (journal.size > 40) journal.removeAt(0)
+    }
+
+    private fun has(id: String) = snap.values.containsKey(id)
+
+    // ================= animasiya =================
+    private fun checkReduce(now: Long) {
+        if (now - reduceCheckedAt < 2000) return
+        reduceCheckedAt = now
+        reduce = try {
+            Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+        } catch (_: Exception) { false }
+    }
+
+    private fun step(dt0: Float) {
+        val dt = if (reduce) 0f else dt0
+        for (s in all) s.step(dt0, reduce)
+        t += dt
+        val r = rpm.v
+        if (has("0C") && r > 200) pPiston += dt / max(0.08f, 722f / r)
+        if (spd.v >= 1f) pRoad += dt * (0.4f + spd.v / 35f)
+        val tf = (thr.v / 100f).coerceIn(0f, 1f)
+        if (tf > 0.02f) pAir += dt / (1.6f - 1.3f * tf)
+        pDrop += dt / (2.4f / max(lph.v, 0.4f)).coerceIn(0.25f, 3f)
+        pPump += dt * (0.3f + lph.v / 2.5f)
+        fanRot += dt * 72f * max(maf.v, 0f)
+        if (r > 200) pSpark += dt * r / 700f
+        pWave1 += dt * 1.6f; pWave2 += dt * 0.35f; pTrend += dt * 0.5f; pIat += dt * 0.8f
+        pHeat += dt / (if (temp.v > 95f) 0.8f else 1.8f)
+        pMilRoad += dt * 0.6f
+    }
+
+    private fun fr(x: Float) = x - kotlin.math.floor(x)
+
+    // ================= cekme =================
+    override fun onDraw(c: Canvas) {
+        val nowN = System.nanoTime()
+        val dt = if (lastFrame == 0L) 0f else min(0.1f, (nowN - lastFrame) / 1e9f)
+        lastFrame = nowN
+        checkReduce(System.currentTimeMillis())
+        step(dt)
+
+        c.drawColor(Pal.bg)
+        k = min(width / W, height / H)
+        ox = (width - W * k) / 2f; oy = (height - H * k) / 2f
+        c.save(); c.translate(ox, oy); c.scale(k, k)
+        drawRail(c)
+        drawHeader(c)
+        when (screen) {
+            0 -> drawPanel(c)
+            1 -> drawSensors(c)
+            else -> drawDiag(c)
+        }
+        c.restore()
+        if (!reduce) postInvalidateOnAnimation()
+    }
+
+    // ---------- komekciler ----------
+    private fun text(c: Canvas, s: String, x: Float, y: Float, size: Float, col: Int, tf: Typeface = reg, al: Paint.Align = Paint.Align.LEFT): Float {
+        tp.textSize = size; tp.color = col; tp.typeface = tf; tp.textAlign = al
+        c.drawText(s, x, y, tp)
+        return tp.measureText(s)
+    }
+
+    private fun textW(s: String, size: Float, tf: Typeface = reg): Float {
+        tp.textSize = size; tp.typeface = tf
+        return tp.measureText(s)
+    }
+
+    private fun fit(s: String, size: Float, w: Float, tf: Typeface = reg): String {
+        if (textW(s, size, tf) <= w) return s
+        var e = s
+        while (e.length > 1 && textW("$e…", size, tf) > w) e = e.dropLast(1)
+        return "$e…"
+    }
+
+    private fun wrap(s: String, size: Float, w: Float): List<String> {
+        if (textW(s, size) <= w) return listOf(s)
+        val words = s.split(" ")
+        for (i in words.size - 1 downTo 1) {
+            val a = words.subList(0, i).joinToString(" ")
+            if (textW(a, size) <= w) return listOf(a, fit(words.subList(i, words.size).joinToString(" "), size, w))
+        }
+        return listOf(fit(s, size, w))
+    }
+
+    private fun rr(c: Canvas, l: Float, tt: Float, r: Float, b: Float, rad: Float, col: Int) {
+        p.style = Paint.Style.FILL; p.color = col
+        rf.set(l, tt, r, b); c.drawRoundRect(rf, rad, rad, p)
+    }
+
+    private fun card(c: Canvas, l: Float, tt: Float, r: Float, b: Float) {
+        rr(c, l, tt, r, b, 14f, Pal.card)
+        p.style = Paint.Style.STROKE; p.strokeWidth = 1f; p.color = Pal.line
+        rf.set(l, tt, r, b); c.drawRoundRect(rf, 14f, 14f, p)
+    }
+
+    private fun tile(c: Canvas, x: Float, y: Float, size: Float, col: Int) = rr(c, x, y, x + size, y + size, size * 0.24f, withAlpha(col, 0.13f))
+
+    private fun bar(c: Canvas, x: Float, y: Float, w: Float, fr: Float, col: Int) {
+        rr(c, x, y, x + w, y + 4f, 2f, Pal.track)
+        val f = fr.coerceIn(0f, 1f)
+        if (f > 0.005f) rr(c, x, y, x + max(4f, w * f), y + 4f, 2f, col)
+    }
+
+    // ---------- menyu ----------
+    private val navY = floatArrayOf(14f, 80f, 146f)
+    private val navLabel = arrayOf("Panel", "Sensor", "Diaqnoz")
+
+    private fun drawRail(c: Canvas) {
+        p.style = Paint.Style.FILL; p.color = Pal.rail
+        c.drawRect(-ox / k - 2f, -oy / k - 2f, 72f, H + oy / k + 2f, p)
+        p.color = Pal.line; c.drawRect(72f, -oy / k - 2f, 73f, H + oy / k + 2f, p)
+        for (i in 0..2) {
+            val y = navY[i]
+            val on = i == screen
+            if (on) rr(c, 8f, y, 64f, y + 58f, 13f, withAlpha(Pal.green, 0.13f))
+            val col = if (on) Pal.green else Pal.muted
+            when (i) {
+                0 -> ic.navGauge(c, 36f, y + 22f, 20f, col)
+                1 -> ic.navPulse(c, 36f, y + 22f, 20f, col)
+                else -> ic.navEngine(c, 36f, y + 22f, 20f, col)
+            }
+            text(c, navLabel[i], 36f, y + 46f, 10.5f, col, bold, Paint.Align.CENTER)
+        }
+    }
+
+    // ---------- ust zolaq ----------
+    private fun pill(c: Canvas, x: Float, label: String, l: Link): Float {
+        val (word, col) = when (l) {
+            Link.OK -> "qoşulub" to Pal.green
+            Link.TRYING -> "qoşulur…" to Pal.amber
+            Link.NO -> "yoxdur" to Pal.red
+        }
+        val s = "$label $word"
+        val w = textW(s, 11.5f, bold) + 34f
+        rr(c, x, 18f, x + w, 46f, 9f, withAlpha(col, 0.12f))
+        p.color = col; c.drawCircle(x + 13f, 32f, 3f, p)
+        text(c, s, x + 23f, 36f, 11.5f, col, bold)
+        return w
+    }
+
+    private fun drawHeader(c: Canvas) {
+        val titleEnd: Float
+        when (screen) {
+            0 -> {
+                titleEnd = 88f + text(c, "VAZ Panel", 88f, 40f, 22f, Pal.ink, bold)
+                var x = titleEnd + 16f
+                x += pill(c, x, "Telefon ↔ ELM327", snap.phone) + 8f
+                pill(c, x, "ELM327 ↔ ECU", snap.ecu)
+            }
+            1 -> {
+                titleEnd = 88f + text(c, "Sensorlar", 88f, 40f, 22f, Pal.ink, bold)
+                text(c, "Hava · alovlanma · lyambda · yanacaq korreksiyası", titleEnd + 14f, 39f, 11.5f, Pal.muted, med)
+            }
+            else -> {
+                titleEnd = 88f + text(c, "Diaqnostika", 88f, 40f, 22f, Pal.ink, bold)
+                val sub = listOf(snap.device, snap.elm, snap.proto).filter { it.isNotBlank() }.joinToString(" · ")
+                text(c, fit(sub, 11.5f, 330f, med), titleEnd + 14f, 39f, 11.5f, Pal.muted, med)
+            }
+        }
+        // sag terefde duyme
+        val label = if (screen == 2) "Xətaları sil" else "Adapter"
+        val bw = textW(label, 13f, bold) + 30f
+        btn.set(832f - bw, 16f, 832f, 48f)
+        rr(c, btn.left, btn.top, btn.right, btn.bottom, 10f, android.graphics.Color.rgb(28, 32, 38))
+        p.style = Paint.Style.STROKE; p.strokeWidth = 1f; p.color = Pal.line
+        c.drawRoundRect(btn, 10f, 10f, p)
+        text(c, label, btn.centerX(), 37f, 13f, Pal.ink, bold, Paint.Align.CENTER)
+
+        // CANLI + vaxt
+        val (word, col) = when {
+            snap.demo -> "DEMO" to Pal.yellow
+            snap.ecu == Link.OK -> "CANLI" to Pal.green
+            snap.phone == Link.OK || snap.phone == Link.TRYING -> "QOŞULUR" to Pal.amber
+            else -> "QOŞULMAYIB" to Pal.red
+        }
+        val time = if (lastSnapAt == 0L) "--:--:--" else hms.format(Date(lastSnapAt))
+        val tw = textW(time, 12.5f, med)
+        val ww = textW(word, 11.5f, med)
+        var x = btn.left - 14f - tw
+        text(c, time, x, 37f, 12.5f, Pal.ink, med)
+        x -= ww + 8f
+        text(c, word, x, 37f, 11.5f, Pal.muted, med)
+        val blink = if (reduce || snap.ecu != Link.OK) 1f else 0.35f + 0.65f * Icons.blink(t, 1.4f)
+        p.style = Paint.Style.FILL; p.color = withAlpha(col, blink)
+        c.drawCircle(x - 9f, 33f, 4f, p)
+    }
+
+    // ================= 1. Panel =================
+    private val tempStops = listOf(
+        70f to android.graphics.Color.rgb(37, 99, 235), 86f to android.graphics.Color.rgb(125, 211, 252),
+        90f to Pal.green, 95f to Pal.green, 100f to Pal.amber, 104f to Pal.red,
+    )
+    private val voltStops = listOf(
+        11.8f to Pal.red, 12.4f to Pal.orange, 13.0f to Pal.yellow, 13.5f to Pal.green,
+        14.6f to Pal.green, 14.9f to Pal.orange, 15.2f to Pal.red,
+    )
+
+    private inline fun metric(
+        c: Canvas, x: Float, y: Float, w: Float, h: Float, col: Int, label: String,
+        value: String, valueCol: Int, unit: String, barF: Float, barCol: Int, icon: (Float, Float) -> Unit,
+    ) {
+        card(c, x, y, x + w, y + h)
+        val ts = 46f
+        tile(c, x + 14f, y + h / 2 - ts / 2, ts, col)
+        icon(x + 14f + ts / 2, y + h / 2)
+        val tx = x + 74f
+        val avail = x + w - 14f - tx
+        val lines = wrap(label, 11.5f, avail)
+        val blockH = lines.size * 14f + 30f + 12f
+        val top = y + (h - blockH) / 2
+        for ((i, l) in lines.withIndex()) text(c, l, tx, top + 11f + i * 14f, 11.5f, soft, reg)
+        val vb = top + lines.size * 14f + 27f
+        val vw = text(c, value, tx, vb, 27f, valueCol, bold)
+        text(c, unit, tx + vw + 5f, vb, 11.5f, Pal.muted, reg)
+        bar(c, tx, vb + 10f, avail, barF, barCol)
+    }
+
+    private fun gauge(
+        c: Canvas, cx: Float, cy: Float, r: Float, fr: Float, col: Int,
+        labels: List<String>, redFrom: Float, value: String, unit: String,
+    ) {
+        val f = fr.coerceIn(0f, 1f)
+        rf.set(cx - r, cy - r, cx + r, cy + r)
+        p.style = Paint.Style.STROKE; p.strokeWidth = 9f; p.strokeCap = Paint.Cap.ROUND
+        p.color = Pal.track; c.drawArc(rf, 150f, 240f, false, p)
+        if (redFrom < 1f) {
+            p.strokeCap = Paint.Cap.BUTT; p.color = withAlpha(Pal.red, 0.35f)
+            c.drawArc(rf, 150f + 240f * redFrom, 240f * (1f - redFrom), false, p)
+            p.strokeCap = Paint.Cap.ROUND
+        }
+        if (f > 0.004f) { p.color = col; c.drawArc(rf, 150f, 240f * f, false, p) }
+        val n = labels.size
+        for ((i, l) in labels.withIndex()) {
+            val a = Math.toRadians((150.0 + 240.0 * i / (n - 1)))
+            val lr = r - 20f
+            val lc = if (i.toFloat() / (n - 1) >= redFrom - 0.001f && redFrom < 1f) Pal.red else Pal.dim
+            text(c, l, cx + (cos(a) * lr).toFloat(), cy + (sin(a) * lr).toFloat() + 4f, 10.5f, lc, med, Paint.Align.CENTER)
+        }
+        val a = Math.toRadians(150.0 + 240.0 * f)
+        p.strokeWidth = 6f; p.color = col
+        c.drawLine(
+            cx + (cos(a) * r * 0.58f).toFloat(), cy + (sin(a) * r * 0.58f).toFloat(),
+            cx + (cos(a) * (r + 5f)).toFloat(), cy + (sin(a) * (r + 5f)).toFloat(), p,
+        )
+        p.strokeCap = Paint.Cap.BUTT
+        text(c, value, cx, cy + 11f, 31f, col, bold, Paint.Align.CENTER)
+        text(c, unit, cx, cy + 28f, 10.5f, Pal.muted, reg, Paint.Align.CENTER)
+    }
+
+    private fun drawPanel(c: Canvas) {
+        val lx = 84f; val cw = 182f; val ch = 99f
+        val rows = floatArrayOf(62f, 170.5f, 279f)
+
+        // muherrik temperaturu
+        val tv = temp.v
+        val tc = if (has("05")) colorScale(tv, tempStops) else Pal.dim
+        metric(c, lx, rows[0], cw, ch, tc, "Mühərrik temperaturu",
+            if (has("05")) f(tv, 0) else "--", if (has("05")) tc else Pal.dim, "°C", tv / 110f, tc) { x, y ->
+            ic.thermometer(c, x, y, 28f, tv / 110f, tc, fr(pHeat))
+        }
+        // drossel
+        val th = thr.v.coerceIn(0f, 100f)
+        metric(c, lx, rows[1], cw, ch, Pal.green, "Drossel",
+            if (has("11")) f(th, 0) else "--", if (has("11")) Pal.ink else Pal.dim,
+            "% · ${f(th * 0.9f, 0)}°", th / 100f, Pal.green) { x, y ->
+            ic.throttle(c, x, y, 28f, th * 0.9f, th / 100f, Pal.green, fr(pAir))
+        }
+        // yuklenme
+        val ld = load.v.coerceIn(0f, 100f)
+        val lit = 1 + (if (ld > 25) 1 else 0) + (if (ld > 50) 1 else 0) + (if (ld > 75) 1 else 0)
+        metric(c, lx, rows[2], cw, ch, Pal.purple, "Yüklənmə",
+            if (has("04")) f(ld, 0) else "--", if (has("04")) Pal.ink else Pal.dim, "%", ld / 100f, Pal.purple) { x, y ->
+            ic.load(c, x, y, 28f, if (has("04")) lit else 0, Pal.purple)
+        }
+
+        // orta kart: dovr sayi + suret
+        card(c, 276f, 62f, 640f, 378f)
+        val r = rpm.v
+        val rc = when {
+            !has("0C") -> Pal.dim
+            r < 4500f -> Pal.green
+            r < 5000f -> mix(Pal.green, Pal.red, (r - 4500f) / 500f)
+            else -> Pal.red
+        }
+        val h1 = 367f; val h2 = 549f
+        tile(c, h1 - 76f, 104f, 32f, rc)
+        ic.piston(c, h1 - 60f, 120f, 22f, rc, fr(pPiston))
+        text(c, "Dövr sayı", h1 - 34f, 125f, 13.5f, soft, med)
+        gauge(c, h1, 222f, 66f, r / 7000f, rc, listOf("0", "1", "2", "3", "4", "5", "6", "7"), 5f / 7f,
+            if (has("0C")) f(r, 0) else "--", "dövr/dəq")
+        bar(c, h1 - 76f, 300f, 152f, r / 7000f, rc)
+        val st = when { r >= 5000f -> "Qırmızı zona"; r >= 4500f -> "Yüksək dövr"; else -> "Normal" }
+        text(c, if (has("0C")) st else "Məlumat yoxdur", h1 - 76f, 323f, 12.5f, rc, bold)
+
+        val sv = spd.v.coerceAtLeast(0f)
+        tile(c, h2 - 76f, 104f, 32f, Pal.blue)
+        ic.speedo(c, h2 - 60f, 120f, 22f, Pal.blue, -80f + 160f * (sv / 200f).coerceIn(0f, 1f), fr(pRoad))
+        text(c, "Sürət", h2 - 34f, 125f, 13.5f, soft, med)
+        gauge(c, h2, 222f, 66f, sv / 200f, if (has("0D")) Pal.blue else Pal.dim,
+            listOf("0", "40", "80", "120", "160", "200"), 1f, if (has("0D")) f(sv, 0) else "--", "km/s")
+        bar(c, h2 - 76f, 300f, 152f, sv / 200f, Pal.blue)
+        val mw = text(c, "Maks: ", h2 - 76f, 323f, 12.5f, Pal.muted, med)
+        text(c, "${f(maxSpd, 0)} km/s", h2 - 76f + mw, 323f, 12.5f, Pal.ink, bold)
+
+        // sag sutun
+        val rx = 650f
+        val vt = volt.v
+        val vc = if (hasVolt) colorScale(vt, voltStops) else Pal.dim
+        val vf = (vt - 11f) / 4f
+        metric(c, rx, rows[0], cw, ch, vc, "Bort gərginliyi",
+            if (hasVolt) f(vt, 1) else "--", vc, "V", vf, vc) { x, y ->
+            ic.battery(c, x, y, 28f, vf, vc, if (reduce) 1f else Icons.blink(t, 1.2f))
+        }
+        val lh = lph.v
+        metric(c, rx, rows[1], cw, ch, Pal.amber, "Sərfiyyat",
+            if (has("10")) f(lh, 2) else "--", if (has("10")) Pal.ink else Pal.dim, "L/saat", lh / 8f, Pal.amber) { x, y ->
+            ic.drop(c, x, y, 28f, Pal.amber, fr(pDrop))
+        }
+        val l1 = l100.v
+        metric(c, rx, rows[2], cw, ch, Pal.amber, "Ani sərfiyyat",
+            if (hasL100) f(l1, 1) else "––", if (hasL100) Pal.ink else Pal.dim, "L/100 km",
+            if (hasL100) l1 / 20f else 0f, Pal.amber) { x, y ->
+            ic.pump(c, x, y, 28f, Pal.amber, fr(pPump))
+        }
+    }
+
+    // ================= 2. Sensorlar =================
+    private inline fun sensorCard(
+        c: Canvas, x: Float, y: Float, w: Float, h: Float, col: Int, label: String, sub: String?,
+        value: String, ok: Boolean, unit: String, badge: Pair<String, Int>?, icon: (Float, Float) -> Unit,
+    ) {
+        card(c, x, y, x + w, y + h)
+        tile(c, x + 16f, y + 16f, 48f, col)
+        icon(x + 40f, y + 40f)
+        if (badge != null) {
+            val bw = textW(badge.first, 11f, bold) + 18f
+            rr(c, x + w - 16f - bw, y + 28f, x + w - 16f, y + 50f, 7f, withAlpha(badge.second, 0.15f))
+            text(c, badge.first, x + w - 16f - bw / 2, y + 43f, 11f, badge.second, bold, Paint.Align.CENTER)
+        }
+        val lw = text(c, label, x + 16f, y + 90f, 12f, soft, med)
+        if (sub != null) text(c, fit(" · $sub", 11f, w - 32f - lw), x + 16f + lw, y + 90f, 11f, Pal.dim, reg)
+        text(c, value, x + 16f, y + 124f, 31f, if (ok) Pal.ink else Pal.dim, bold)
+        text(c, unit, x + 16f, y + 143f, 11.5f, Pal.muted, reg)
+    }
+
+    private fun drawSensors(c: Canvas) {
+        val w = (748f - 30f) / 4f
+        val h = 153f
+        fun cx(i: Int) = 84f + i * (w + 10f)
+        val y0 = 62f; val y1 = 225f
+
+        val m = maf.v
+        sensorCard(c, cx(0), y0, w, h, Pal.blue, "Hava sərfi", null, if (has("10")) f(m, 2) else "--", has("10"), "q/san", null) { x, y ->
+            ic.fan(c, x, y, 30f, Pal.blue, fanRot)
+        }
+        val flash = if (reduce) 1f else max(0f, 1f - fr(pSpark) * 4f)
+        sensorCard(c, cx(1), y0, w, h, Pal.yellow, "Alovlanma bucağı", null, if (has("0E")) f(adv.v, 1) else "--", has("0E"), "° (dərəcə)", null) { x, y ->
+            ic.sparkPlug(c, x, y, 30f, Pal.yellow, if (rpm.v > 200) flash else 0f)
+        }
+        val l1 = lam1.v
+        val rich = l1 > 0.45f
+        sensorCard(c, cx(2), y0, w, h, Pal.purple, "Lyambda 1", "kat. əvvəl", if (has("14")) f(l1, 2) else "--", has("14"), "V",
+            if (has("14")) (if (rich) "Zəngin" to Pal.orange else "Kasıb" to Pal.blue) else null) { x, y ->
+            ic.wave(c, x, y, 30f, Pal.purple, fr(pWave1), 3f, 7f, (l1 - 0.1f) / 0.8f)
+        }
+        val l2 = lam2.v
+        sensorCard(c, cx(3), y0, w, h, Pal.purple, "Lyambda 2", "kat. sonra", if (has("15")) f(l2, 2) else "--", has("15"), "V", null) { x, y ->
+            ic.wave(c, x, y, 30f, Pal.purple, fr(pWave2), 1.2f, 14f, (l2 - 0.1f) / 0.8f)
+        }
+        val s1 = stft.v
+        sensorCard(c, cx(0), y1, w, h, Pal.teal, "Qısamüddətli korr.", null, if (has("06")) String.format(Locale.US, "%+.1f", s1) else "--", has("06"), "%", null) { x, y ->
+            ic.trimShort(c, x, y, 30f, Pal.teal, s1)
+        }
+        val s2 = ltft.v
+        sensorCard(c, cx(1), y1, w, h, Pal.teal, "Uzunmüddətli korr.", null, if (has("07")) String.format(Locale.US, "%+.1f", s2) else "--", has("07"), "%", null) { x, y ->
+            ic.trimLong(c, x, y, 30f, Pal.teal, s2, fr(pTrend))
+        }
+        val ia = iat.v
+        sensorCard(c, cx(2), y1, w, h, Pal.blue, "Daxil olan hava", null, if (has("0F")) f(ia, 0) else "--", has("0F"), "°C", null) { x, y ->
+            ic.intake(c, x, y, 30f, ia / 80f, Pal.orange, fr(pIat), Pal.blue)
+        }
+        val up = if (upBase < 0) -1f else upBase + (if (reduce || snap.ecu != Link.OK) 0f else (System.currentTimeMillis() - upAt) / 1000f)
+        val ut = if (up < 0) "--" else { val sec = up.toInt(); String.format(Locale.US, "%d:%02d", sec / 60, sec % 60) }
+        sensorCard(c, cx(3), y1, w, h, Pal.green, "İşləmə vaxtı", null, ut, up >= 0, "dəq:san", null) { x, y ->
+            ic.stopwatch(c, x, y, 30f, Pal.green, if (up < 0) 0f else up.toInt() * 6f)
+        }
+    }
+
+    // ================= 3. Diaqnostika =================
+    private fun diagRow(c: Canvas, x: Float, cy: Float, col: Int, label: String, value: String, valueCol: Int, icon: (Float, Float) -> Unit) {
+        tile(c, x + 16f, cy - 22f, 44f, col)
+        icon(x + 38f, cy)
+        text(c, label, x + 74f, cy - 6f, 11.5f, Pal.muted, reg)
+        text(c, fit(value, 15.5f, 250f, bold), x + 74f, cy + 15f, 15.5f, valueCol, bold)
+    }
+
+    private fun drawDiag(c: Canvas) {
+        // sistem veziyyeti
+        val x = 84f; val w = 368f
+        card(c, x, 62f, x + w, 262f)
+        val rowC = floatArrayOf(96f, 162f, 228f)
+        p.style = Paint.Style.FILL; p.color = Pal.line
+        c.drawRect(x + 16f, 129f, x + w - 16f, 130f, p)
+        c.drawRect(x + 16f, 195f, x + w - 16f, 196f, p)
+
+        val mil = snap.mil
+        val milCol = when (mil) { true -> Pal.red; false -> Pal.dim; null -> Pal.dim }
+        val breath = if (reduce) 1f else 0.4f + 0.6f * Icons.pulse(t, 3f)
+        diagRow(c, x, rowC[0], milCol, "Check Engine (MIL)", when (mil) { true -> "Yanır"; false -> "Sönük"; null -> "bilinmir" },
+            when (mil) { true -> Pal.red; false -> Pal.green; null -> Pal.dim }) { a, b -> ic.engine(c, a, b, 26f, milCol, breath) }
+        if (mil != null) {
+            val (bt, bc) = if (mil) "Diqqət" to Pal.red else "Normal" to Pal.green
+            val bw = textW(bt, 11.5f, bold) + 20f
+            rr(c, x + w - 16f - bw, rowC[0] - 13f, x + w - 16f, rowC[0] + 11f, 8f, withAlpha(bc, 0.14f))
+            text(c, bt, x + w - 16f - bw / 2, rowC[0] + 3f, 11.5f, bc, bold, Paint.Align.CENTER)
+        }
+
+        val d = snap.dtcs
+        val dc = if (d.isEmpty()) Pal.green else Pal.red
+        val draw = if (reduce) 1f else ((t % 2.4f) / 1.2f).coerceAtMost(1f)
+        diagRow(c, x, rowC[1], dc, "Xəta kodları (DTC)", if (d.isEmpty()) "Xəta kodu yoxdur" else d.joinToString(", "), dc) { a, b ->
+            ic.shield(c, a, b, 26f, dc, draw)
+        }
+        text(c, d.size.toString(), x + w - 18f, rowC[1] + 7f, 18f, Pal.ink, bold, Paint.Align.RIGHT)
+
+        val fs = snap.fuelSys?.replaceFirstChar { it.uppercase() } ?: "--"
+        diagRow(c, x, rowC[2], Pal.purple, "Yanacaq sistemi", fs, if (snap.fuelSys != null) Pal.purple else Pal.dim) { a, b ->
+            ic.cycle(c, a, b, 26f, Pal.purple, if (reduce) 0f else t * 90f)
+        }
+
+        // MIL yanarken gedilen yol
+        card(c, x, 272f, x + w, 378f)
+        tile(c, x + 16f, 303f, 44f, Pal.amber)
+        ic.road(c, x + 38f, 325f, 26f, Pal.amber, fr(pMilRoad))
+        text(c, "MIL yanarkən gedilən yol", x + 74f, 314f, 11.5f, Pal.muted, reg)
+        val md = snap.values["21"]
+        val vw = text(c, md?.let { f(it.toFloat(), 0) } ?: "--", x + 74f, 343f, 27f, if (md != null) Pal.ink else Pal.dim, bold)
+        text(c, "km", x + 74f + vw + 5f, 343f, 11.5f, Pal.muted, reg)
+
+        // ECU
+        val ex = 462f; val ew = 370f
+        card(c, ex, 62f, ex + ew, 222f)
+        tile(c, ex + 14f, 74f, 32f, Pal.blue)
+        ic.chip(c, ex + 30f, 90f, 22f, Pal.blue, if (reduce) 1f else Icons.pulse(t, 1.6f))
+        text(c, "ECU", ex + 56f, 95f, 14f, Pal.ink, bold)
+        val id = snap.ecuId.firstOrNull()
+        if (id != null) {
+            if (id.startsWith("VIN: ")) {
+                val vin = fit(id.removePrefix("VIN: "), 12.5f, 200f, mono)
+                val vwd = textW(vin, 12.5f, mono)
+                text(c, vin, ex + ew - 16f, 95f, 12.5f, Pal.ink, mono, Paint.Align.RIGHT)
+                text(c, "VIN: ", ex + ew - 16f - vwd, 95f, 11.5f, Pal.muted, reg, Paint.Align.RIGHT)
+            } else text(c, fit(id, 11.5f, 240f), ex + ew - 16f, 95f, 11.5f, Pal.muted, reg, Paint.Align.RIGHT)
+        }
+        text(c, "Dəstəklənən PID-lər", ex + 16f, 128f, 11.5f, Pal.muted, reg)
+        val pids = snap.supported.split(" ").filter { it.length == 2 }
+        var px = ex + 16f; var py = 136f
+        if (pids.isEmpty()) text(c, "--", px, py + 14f, 12f, Pal.dim, mono)
+        for (pid in pids) {
+            if (px + 26f > ex + ew - 14f) { px = ex + 16f; py += 24f }
+            if (py > 180f) break
+            val on = pid == snap.lastPid
+            rr(c, px, py, px + 26f, py + 19f, 5f, if (on) Pal.green else android.graphics.Color.rgb(30, 34, 40))
+            text(c, pid, px + 13f, py + 13.5f, 10.5f, if (on) Pal.bg else soft, mono, Paint.Align.CENTER)
+            px += 30f
+        }
+        ic.refresh(c, ex + 24f, 203f, 15f, Pal.green, if (reduce) 0f else t * 120f)
+        val lw = text(c, "Yenilənmə dövrü", ex + 38f, 207.5f, 11.5f, Pal.muted, reg)
+        text(c, if (snap.cycleMs > 0) "${snap.cycleMs} ms" else "--", ex + 46f + lw, 207.5f, 13f, Pal.ink, bold)
+
+        // jurnal
+        card(c, ex, 232f, ex + ew, 378f)
+        text(c, "Jurnal", ex + 16f, 254f, 11.5f, Pal.muted, reg)
+        val lines = journal.takeLast(6)
+        for ((i, l) in lines.withIndex()) text(c, fit(l, 10.5f, ew - 32f, mono), ex + 16f, 276f + i * 17f, 10.5f, Pal.ink, mono)
+    }
+
+    // ================= toxunma =================
+    override fun onTouchEvent(e: MotionEvent): Boolean {
+        if (e.action == MotionEvent.ACTION_DOWN) return true
+        if (e.action != MotionEvent.ACTION_UP) return super.onTouchEvent(e)
+        val x = (e.x - ox) / k; val y = (e.y - oy) / k
+        if (x < 72f) {
+            for (i in 0..2) if (y >= navY[i] - 4f && y <= navY[i] + 62f) { screen = i; invalidate() }
+        } else if (x >= btn.left - 6f && x <= btn.right + 6f && y >= btn.top - 8f && y <= btn.bottom + 8f) {
+            if (screen == 2) onClear() else onAdapter()
+        }
+        performClick()
+        return true
+    }
+
+    override fun performClick(): Boolean { super.performClick(); return true }
+}

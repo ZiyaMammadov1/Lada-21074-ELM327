@@ -24,7 +24,7 @@ val PIDS = listOf(
     Pid("0C", "Dövr sayı", 0, true) { (it[0] * 256 + it[1]) / 4.0 },
     Pid("0D", "Sürət", 0, true) { it[0].toDouble() },
     Pid("11", "Drossel", 0, true) { it[0] * 100.0 / 255 },
-    Pid("04", "Yüklənmə", 0, true) { it[0] * 100.0 / 255 },
+    Pid("04", "Yüklənmə", 0, false) { it[0] * 100.0 / 255 },
     Pid("10", "Hava sərfi", 1, true) { (it[0] * 256 + it[1]) / 100.0 },
     Pid("14", "Lyambda 1", 2, true) { it[0] / 200.0 },
     Pid("05", "Mühərrik temperaturu", 0, false) { it[0] - 40.0 },
@@ -34,6 +34,7 @@ val PIDS = listOf(
     Pid("07", "Uzunmüddətli korr.", 1, false) { (it[0] - 128) * 100.0 / 128 },
     Pid("0F", "Daxil olan hava", 0, false) { it[0] - 40.0 },
     Pid("1F", "İşləmə vaxtı", 0, false) { (it[0] * 256 + it[1]).toDouble() },
+    Pid("21", "MIL yanarkən yol", 0, false) { (it[0] * 256 + it[1]).toDouble() },
 )
 
 data class Snap(
@@ -50,6 +51,7 @@ data class Snap(
     val fuelSys: String? = null,
     val volt: String? = null,
     val cycleMs: Long = 0,
+    val lastPid: String = "",
     val log: List<String> = emptyList(),
     val demo: Boolean = false,
 )
@@ -64,6 +66,16 @@ fun bytesAfter(resp: String, prefix: String): IntArray? {
 }
 
 fun ascii(b: IntArray) = b.filter { it in 32..126 }.map { it.toChar() }.joinToString("").replace(Regex("\\s+"), " ").trim()
+
+fun protoName(n: String) = when (n) {
+    "1" -> "SAE J1850 PWM"
+    "2" -> "SAE J1850 VPW"
+    "3" -> "ISO 9141-2"
+    "4" -> "ISO 14230-4 KWP (5 baud)"
+    "5" -> "ISO 14230-4 KWP (fast)"
+    "6", "7", "8", "9" -> "ISO 15765-4 CAN"
+    else -> "protokol $n"
+}
 
 fun fuelSystem(a: Int) = when (a) {
     1 -> "açıq dövrə: soyuq mühərrik"
@@ -147,7 +159,7 @@ class ElmSource(private val dev: BluetoothDevice, onSnap: (Snap) -> Unit) : Sour
                 val so = connectSocket()
                 sock = so; ins = so.inputStream; out = so.outputStream
                 cmd("ATZ", 4000)
-                for (c in listOf("ATE0", "ATL0", "ATS0", "ATH0")) cmd(c)
+                for (c in listOf("ATE0", "ATL0", "ATS0", "ATH0", "ATAT2")) cmd(c)
                 s = s.copy(phone = Link.OK, elm = cmd("ATI"), volt = cmd("ATRV"))
                 log("Adapter qoşuldu: ${s.elm}")
                 session()
@@ -172,7 +184,8 @@ class ElmSource(private val dev: BluetoothDevice, onSnap: (Snap) -> Unit) : Sour
             log("Protokol ATSP$p: ${r.take(40)}")
         }
         if (!found) { log("ECU cavab vermədi. Açar ON vəziyyətindədir?"); Thread.sleep(2000); return }
-        val proto = cmd("ATDP")
+        val pn = cmd("ATDPN").replace("A", "").trim()
+        val proto = protoName(pn)
 
         val sup = mutableListOf<String>()
         for (b in listOf(0x00, 0x20, 0x40)) {
@@ -184,11 +197,12 @@ class ElmSource(private val dev: BluetoothDevice, onSnap: (Snap) -> Unit) : Sour
 
         // ECU identifikasiyasi: OBD Mode 09, sonra VAZ KWP2000 1A 80 (yalniz oxuma)
         val ids = mutableListOf<String>()
-        bytesAfter(cmd("0902", 2000), "4902")?.let { if (ascii(it).isNotBlank()) ids += "VIN: " + ascii(it) }
-        bytesAfter(cmd("090A", 2000), "490A")?.let { if (ascii(it).isNotBlank()) ids += "Ad: " + ascii(it) }
-        if (proto.contains("14230")) {
+        // qisa/zibil cavablar ("IIII") gosterilmir
+        bytesAfter(cmd("0902", 2000), "4902")?.let { val a = ascii(it); if (a.length >= 10) ids += "VIN: $a" }
+        bytesAfter(cmd("090A", 2000), "490A")?.let { val a = ascii(it); if (a.length >= 4) ids += "Ad: $a" }
+        if (pn == "4" || pn == "5") {
             cmd("ATSH8110F1")
-            bytesAfter(cmd("1A80", 3000), "5A80")?.let { if (ascii(it).isNotBlank()) ids += ascii(it) }
+            bytesAfter(cmd("1A80", 3000), "5A80")?.let { val a = ascii(it); if (a.length >= 4) ids += a }
             cmd("ATSHC133F1")
         }
 
@@ -211,7 +225,8 @@ class ElmSource(private val dev: BluetoothDevice, onSnap: (Snap) -> Unit) : Sour
             val t0 = System.currentTimeMillis()
             var okCount = 0
             for (p in fast) if (q(p, vals)) okCount++
-            if (slow.isNotEmpty()) { if (q(slow[k % slow.size], vals)) okCount++ }
+            var last = ""
+            if (slow.isNotEmpty()) { val sp = slow[k % slow.size]; last = sp.id; if (q(sp, vals)) okCount++ }
             if (pollFuel && k % 10 == 0) {
                 bytesAfter(cmd("0103", 1000), "4103")?.firstOrNull()?.let { s = s.copy(fuelSys = fuelSystem(it)) }
             }
@@ -219,17 +234,22 @@ class ElmSource(private val dev: BluetoothDevice, onSnap: (Snap) -> Unit) : Sour
             if (t0 - tV > 2000) { s = s.copy(volt = cmd("ATRV")); tV = t0 }
             if (t0 - tD > 15000) { readDtc(); tD = t0 }
             fail = if (okCount > 0) 0 else fail + 1
-            s = s.copy(values = HashMap(vals), cycleMs = System.currentTimeMillis() - t0); post(s)
+            s = s.copy(values = HashMap(vals), lastPid = last, cycleMs = System.currentTimeMillis() - t0); post(s)
             val left = 100 - (System.currentTimeMillis() - t0)
             if (left > 0) Thread.sleep(left)
         }
         s = s.copy(ecu = Link.NO); log("ECU ilə əlaqə itdi, yenidən qoşulur")
     }
 
+    /** "1" sonlugu: ELM ilk cavabdan sonra gozlemeden qaytarir (suretlendirir). */
+    private var oneReply = true
+
     private fun q(p: Pid, vals: HashMap<String, Double>): Boolean {
-        val b = bytesAfter(cmd("01" + p.id, 1000), "41" + p.id)
+        var r = cmd("01" + p.id + (if (oneReply) "1" else ""), 800)
+        if (oneReply && r.contains("?")) { oneReply = false; r = cmd("01" + p.id, 1000) }
+        val b = bytesAfter(r, "41" + p.id)
         val v = try { b?.let { p.calc(it) } } catch (_: Exception) { null }
-        if (v == null) vals.remove(p.id) else vals[p.id] = v
+        if (v != null) vals[p.id] = v
         return v != null
     }
 
@@ -252,30 +272,36 @@ class DemoSource(onSnap: (Snap) -> Unit) : Source(onSnap) {
     override fun run() {
         val rnd = Random(7)
         var t = 0.0
-        var temp = 86.0
+        var temp = 72.0
+        val sup = "01 03 04 05 06 07 0C 0D 0E 0F 10 11 13 14 15 1C 1F 20 21"
+        val slow = listOf("05", "15", "0E", "06", "07", "0F", "1F", "21", "04")
+        var k = 0
         while (running) {
-            t += 0.1
-            val s = max(0.0, sin(t / 2)).pow(2)
-            val open = s > 0.85
-            temp = min(96.0, temp + 0.01)
+            t += 0.9
+            // dovr: dayanma -> suretlenme -> yavaslama (~36 san)
+            val s = max(0.0, sin(t / 5.7)).pow(1.5)
+            val open = s > 0.9
+            temp = min(103.0, temp + 0.35 + (if (s > 0.7) 0.4 else 0.0) - (if (temp > 92 && s < 0.3) 0.5 else 0.0))
             fun j(x: Double) = (rnd.nextDouble() - 0.5) * 2 * x
+            val thr = 70 * s + (if (s > 0.05) 4 else 0).toDouble()
             val v = mapOf(
-                "0C" to 800 + 2200 * s + j(12.0), "0D" to 55 * s, "11" to 4 + 70 * s, "04" to 22 + 60 * s,
-                "10" to 2.7 + 38 * s + j(0.1), "14" to (if (open) 0.86 else 0.5 + 0.38 * sin(t * 6)),
-                "05" to temp, "15" to 0.66 + j(0.02), "0E" to 13 + 18 * s - (if (open) 6 else 0),
-                "06" to (if (open) 0.0 else 3 * sin(t * 1.3)), "07" to 4.7, "0F" to 31.0, "1F" to 754 + t,
+                "0C" to 850 + 4500 * s + j(15.0), "0D" to 95 * s, "11" to thr, "04" to 20 + 62 * s,
+                "10" to 3.3 + 32 * s + j(0.1), "14" to (if (open) 0.86 else 0.1 + 0.8 * rnd.nextDouble()),
+                "05" to temp, "15" to 0.7 + j(0.03), "0E" to 5 + 0.35 * thr,
+                "06" to (if (open) 0.0 else j(10.0)), "07" to 6 * sin(t / 40), "0F" to min(49.0, 37 + t / 10),
+                "1F" to t, "21" to 31.0,
             )
             post(
                 Snap(
-                    phone = Link.OK, ecu = Link.OK, device = "Demo", elm = "ELM327 v2.1",
-                    proto = "ISO 14230-4 (KWP FAST)", ecuId = listOf("Yanvar 7.2 (demo)", "2111-1411020-81 (demo)"),
-                    supported = "01 03 04 05 06 07 0C 0D 0E 0F 10 11 13 14 15 1C 1F 20 21",
-                    mil = true, dtcs = listOf("P0505"), values = v,
-                    fuelSys = fuelSystem(if (open) 4 else 2), volt = String.format(java.util.Locale.US, "%.1fV", 14.1 + j(0.05)),
-                    cycleMs = 100, log = listOf("Demo rejimi: məlumat saxtadır"), demo = true,
+                    phone = Link.OK, ecu = Link.OK, device = "OBDII", elm = "ELM327 v2.1",
+                    proto = "AUTO", ecuId = listOf("VIN: IIII (demo)"), supported = sup,
+                    mil = false, dtcs = emptyList(), values = v, lastPid = slow[k++ % slow.size],
+                    fuelSys = fuelSystem(if (open) 4 else 2),
+                    volt = String.format(java.util.Locale.US, "%.1fV", 13.6 + 0.9 * sin(t / 9)),
+                    cycleMs = 2300L + rnd.nextInt(280), log = listOf("Demo rejimi: məlumat saxtadır"), demo = true,
                 )
             )
-            try { Thread.sleep(100) } catch (_: InterruptedException) { break }
+            try { Thread.sleep(900) } catch (_: InterruptedException) { break }
         }
     }
 }
