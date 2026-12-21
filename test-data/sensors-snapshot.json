@@ -1,0 +1,32 @@
+{
+  "_qeyd": "Uydurulmus test melumatlari (real masindan deyil). Yanvar 7.2 / Bosch M7.9.7 tipli ECU ucun tipik deyerler.",
+  "ecu": "Январь 7.2",
+  "scenarios": ["idle_hot", "cruise_60", "accel_full"],
+  "scenario_names": {
+    "idle_hot": "Bos gedis, isti muherrik, ventilyator isleyir",
+    "cruise_60": "Seherde 60 km/s ile beraber suretli gedis",
+    "accel_full": "Tam qazla suretlenme, 3-cu oturucu"
+  },
+  "params": [
+    {"id": "rpm",            "name": "Mühərrik dövrləri",              "unit": "dövr/dəq", "normal": [750, 6000],  "values": {"idle_hot": 800,  "cruise_60": 2400, "accel_full": 4200}},
+    {"id": "coolant_temp",   "name": "Mühərrikin temperaturu",         "unit": "°C",       "normal": [85, 100],    "values": {"idle_hot": 101,  "cruise_60": 92,   "accel_full": 95}},
+    {"id": "intake_temp",    "name": "Daxil olan havanın temperaturu", "unit": "°C",       "normal": [-30, 60],    "values": {"idle_hot": 34,   "cruise_60": 24,   "accel_full": 26}},
+    {"id": "throttle",       "name": "Drossel vəziyyəti",              "unit": "%",        "normal": [0, 100],     "values": {"idle_hot": 0,    "cruise_60": 14,   "accel_full": 78}},
+    {"id": "maf",            "name": "Hava sərfi",                     "unit": "kq/saat",  "normal": [7, 200],     "values": {"idle_hot": 9.5,  "cruise_60": 42,   "accel_full": 165}},
+    {"id": "cyl_fill",       "name": "Silindrin hava ilə dolması",     "unit": "mq/takt",  "normal": [80, 480],    "values": {"idle_hot": 98,   "cruise_60": 180,  "accel_full": 420}},
+    {"id": "inj_time",       "name": "Forsunkanın vurma vaxtı",        "unit": "ms",       "normal": [2.0, 15.0],  "values": {"idle_hot": 2.7,  "cruise_60": 4.1,  "accel_full": 9.8}},
+    {"id": "ign_advance",    "name": "Alovlanma bucağı",               "unit": "°",        "normal": [5, 40],      "values": {"idle_hot": 13,   "cruise_60": 32,   "accel_full": 18}},
+    {"id": "o2_voltage",     "name": "Lyambda zondunun siqnalı",       "unit": "V",        "normal": [0.1, 0.9],   "values": {"idle_hot": 0.62, "cruise_60": 0.45, "accel_full": 0.85}},
+    {"id": "o2_corr",        "name": "Lyambda korreksiyası",           "unit": "əmsal",    "normal": [0.9, 1.1],   "values": {"idle_hot": 1.02, "cruise_60": 0.98, "accel_full": 1.00}},
+    {"id": "fuel_adapt",     "name": "Yanacaq adaptasiyası",           "unit": "əmsal",    "normal": [0.9, 1.1],   "values": {"idle_hot": 1.04, "cruise_60": 1.04, "accel_full": 1.04}},
+    {"id": "iac_pos",        "name": "РХХ vəziyyəti",                  "unit": "addım",    "normal": [20, 60],     "values": {"idle_hot": 32,   "cruise_60": 45,   "accel_full": 60}},
+    {"id": "idle_target",    "name": "Arzu olunan boş gediş dövrü",    "unit": "dövr/dəq", "normal": [750, 950],   "values": {"idle_hot": 800,  "cruise_60": 800,  "accel_full": 800}},
+    {"id": "knock_corr",     "name": "Detonasiya korreksiyası",        "unit": "°",        "normal": [0, 3],       "values": {"idle_hot": 0.0,  "cruise_60": 0.0,  "accel_full": 1.5}},
+    {"id": "battery",        "name": "Bort şəbəkəsinin gərginliyi",    "unit": "V",        "normal": [13.8, 14.5], "values": {"idle_hot": 14.2, "cruise_60": 14.1, "accel_full": 13.9}},
+    {"id": "speed",          "name": "Sürət",                          "unit": "km/s",     "normal": [0, 160],     "values": {"idle_hot": 0,    "cruise_60": 60,   "accel_full": 85}},
+    {"id": "fuel_hour",      "name": "Saatlıq sərfiyyat",              "unit": "L/saat",   "normal": [0.5, 25],    "values": {"idle_hot": 0.75, "cruise_60": 4.8,  "accel_full": 18.5}},
+    {"id": "fuel_100",       "name": "Ani sərfiyyat",                  "unit": "L/100 km", "normal": [0, 30],      "values": {"idle_hot": null, "cruise_60": 8.0,  "accel_full": 21.8}},
+    {"id": "fan",            "name": "Radiator ventilyatoru",          "unit": "",         "normal": null,         "values": {"idle_hot": "işləyir", "cruise_60": "sönük", "accel_full": "sönük"}},
+    {"id": "fuel_pump",      "name": "Benzin nasosu",                  "unit": "",         "normal": null,         "values": {"idle_hot": "işləyir", "cruise_60": "işləyir", "accel_full": "işləyir"}}
+  ]
+}

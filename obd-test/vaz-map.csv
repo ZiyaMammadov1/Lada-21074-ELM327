@@ -1,0 +1,22 @@
+# VAZ ECU 21 01 blokunun xeritesi.
+# DIQQET: bu ofsetler NUMUNEDIR (demo ile uygun gelir), real Yanvar 7.2 / M7.9.7 ucun YOXLANMAYIB.
+# Real ECU-da: programi -Vaz ile acin, qazi basib buraxin, hansi baytin deyisdiyine baxin (sari),
+# Stevaz/OpenDiag ile eyni anda tutusdurun ve asagidaki ofset/formulu duzeldin.
+# $x = baytin deyeri; bayt=2 olanda kicik bayt evvel gelir.
+ad;ofset;bayt;formul;vahid
+Muherrik temperaturu;1;1;$x - 40;C
+Drossel;2;1;$x;%
+Dovr sayi;3;1;$x * 40;dov/deq
+Arzu olunan bos gedis dovru;4;1;$x * 10;dov/deq
+RXX veziyyeti;5;1;$x;addim
+Alovlanma bucagi;6;1;$x / 2;der
+Suret;7;1;$x;km/s
+Bort gerginliyi;8;1;$x / 10;V
+Lyambda zondu;9;1;[Math]::Round($x / 200, 2);V
+Forsunka vurma vaxti;10;2;[Math]::Round($x / 125, 2);ms
+Hava serfi;12;2;$x / 10;kq/saat
+Silindrin hava ile dolmasi;14;2;$x / 10;mq/takt
+Saatliq serfiyyat;16;2;[Math]::Round($x / 50, 2);L/saat
+Detonasiya korreksiyasi;18;1;$x / 10;der
+Yanacaq adaptasiyasi;19;1;[Math]::Round($x / 128, 2);emsal
+Daxil olan hava temp.;20;1;$x - 40;C
