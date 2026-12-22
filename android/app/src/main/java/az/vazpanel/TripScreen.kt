@@ -41,6 +41,7 @@ interface TripHost {
     fun openPark()
     fun sharePark()
     fun editParkNote()
+    fun editFanTemp()
 }
 
 /** 4-cu sehife: cari trip, tarixce (filtrle) ve secilmis trip-in detallari. Olculer DashView ile eynidir (844x390). */

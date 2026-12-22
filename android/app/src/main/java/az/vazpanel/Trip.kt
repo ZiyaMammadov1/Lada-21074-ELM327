@@ -198,6 +198,10 @@ class TripRecorder(private val sink: Sink) {
     private var hot = false; private var volts = VoltMonitor()
     /** Cari multimetr duzelisi: trip-e yazilir ki, sonra kalibrleme deyisende kohne gedisler de duzgun hesablansin. */
     var voltOff = 0.0
+    /** Ventilyatorun ise dusme temperaturu (tenzimlenen). */
+    var fanC = FAN_DEFAULT
+    var engine: EngineStart? = null
+    private var fan = FanMonitor()
     private var dtcs: Set<String> = emptySet()
     private var vals: Map<String, Double> = emptyMap()
 
@@ -236,7 +240,7 @@ class TripRecorder(private val sink: Sink) {
 
     private fun reset() {
         spdAt = 0; mafAt = 0; accAt = 0; accEvAt = 0; brkEvAt = 0; pending = 0.0; sampleAt = 0; saveAt = 0; gpsAt = 0
-        fix = null; brg = null; hot = false; volts = VoltMonitor(); dtcs = emptySet(); vals = emptyMap()
+        fix = null; brg = null; hot = false; volts = VoltMonitor(); fan = FanMonitor(); dtcs = emptySet(); vals = emptyMap()
     }
 
     /** Ekranda gosterilen canli mesafe (elaqe olmayanda GPS hissesi ile). */
@@ -331,6 +335,11 @@ class TripRecorder(private val sink: Sink) {
             if ("tmp0" !in t.n && now - t.start < 120_000) t.n["tmp0"] = tmp
         }
         warnings(s, tmp, rpm, now)
+        engine?.let { e ->
+            // yalniz gedisden az evvel (30 deq) ise dusen muherrik bu gedise aiddir
+            if ("engAt" !in t.n && e.at > 0 && t.start - e.at < 30 * 60_000) { t.n["engAt"] = e.at.toDouble(); t.n["engTmp"] = e.tmp }
+        }
+        if (fan.feed(tmp, fanC, now)) event(now, Ev.WARN, "Ventilyator işə düşməyib ola bilər: ${tmp?.toInt()}°C")
 
         if (now - sampleAt >= 2000) writeSample(now)
         if (now - saveAt >= 10_000) { sink.summary(t); saveAt = now }

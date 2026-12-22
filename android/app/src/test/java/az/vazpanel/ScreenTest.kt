@@ -47,6 +47,7 @@ class ScreenTest {
         override fun openPark() {}
         override fun sharePark() {}
         override fun editParkNote() {}
+        override fun editFanTemp() {}
     }
     private val now = System.currentTimeMillis()
 
@@ -249,6 +250,20 @@ class ScreenTest {
         tap(v, 100f, 32f)
         assertEquals(0, v.screen)
         check("panel ipucu", v)
+    }
+
+    @Test fun thermoPageOpensFromTemperatureCard() {
+        val v = view()
+        v.update(snap(now, 5)); v.conOpen = false; v.screen = 0
+        check("panel", v)
+        tap(v, 170f, 110f)
+        assertEquals(11, v.screen)
+        check("termostat bos", v)
+        v.health = HealthInfo(thermo = ThermoHistory(List(12) { ThermoTrip(it.toLong(), true, 15.0, if (it < 9) 8.0 else 13.5, false, true, it == 11) }))
+        check("termostat dolu", v)
+        tap(v, 100f, 32f)
+        assertEquals(0, v.screen)
+        check("panel xeberdarliqla", v)
     }
 
     @Test fun consoleOpensOnEveryPage() {

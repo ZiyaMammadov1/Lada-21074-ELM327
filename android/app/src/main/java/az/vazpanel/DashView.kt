@@ -34,7 +34,8 @@ class Smooth {
  * 6 Yanacaq qarisigi (Sensorlar sehifesindeki birlesmis kartdan acilir),
  * 7 Bos gedis (Paneldeki dovr sayi gostericisinden acilir),
  * 8 Servis (menyuda), 9 Marsrutlar (Trip sehifesinden acilir),
- * 10 Qenaetli suret (Paneldeki suret gostericisinden acilir).
+ * 10 Qenaetli suret (Paneldeki suret gostericisinden acilir),
+ * 11 Termostat ve ventilyator (Paneldeki temperatur kartindan acilir).
  */
 class DashView(
     ctx: Context,
@@ -73,6 +74,8 @@ class DashView(
     private val mixCardR = RectF(84f, 225f, 453.5f, 378f)
     private val rpmDialR = RectF(282f, 96f, 456f, 332f)
     private val spdDialR = RectF(464f, 96f, 638f, 332f)
+    private val tempCardR = RectF(84f, 62f, 266f, 161f)
+    private val fanBtn = RectF(100f, 328f, 328f, 362f)
     private var hasL100 = false
     private var maxSpd = 0f
     private var upBase = -1f
@@ -246,6 +249,7 @@ class DashView(
             8 -> service.draw(c)
             9 -> routes.draw(c)
             10 -> drawEco(c)
+            11 -> drawThermo(c)
             else -> trips.draw(c)
         }
         drawConsole(c)
@@ -371,6 +375,10 @@ class DashView(
                 text(c, "‹ Geri", 88f, 38f, 13f, Pal.green, bold)
                 text(c, "Qənaətli sürət", 142f, 38f, 15f, Pal.ink, bold)
             }
+            11 -> {
+                text(c, "‹ Geri", 88f, 38f, 13f, Pal.green, bold)
+                text(c, "Termostat və ventilyator", 142f, 38f, 15f, Pal.ink, bold)
+            }
             8 -> {
                 val e = 88f + text(c, "Servis", 88f, 40f, 22f, Pal.ink, bold)
                 text(c, "Yağ, filtr və şam xatırlatmaları", e + 14f, 39f, 11.5f, Pal.muted, med)
@@ -426,10 +434,11 @@ class DashView(
     }
 
     // ================= 1. Panel =================
-    private val tempStops = listOf(
-        70f to android.graphics.Color.rgb(37, 99, 235), 86f to android.graphics.Color.rgb(125, 211, 252),
-        90f to Pal.green, 95f to Pal.green, 100f to Pal.amber, 104f to Pal.red,
-    )
+    private fun tempStops(): List<Pair<Float, Int>> {
+        val f = health.fanC.toFloat()
+        return listOf(70f to android.graphics.Color.rgb(37, 99, 235), 82f to android.graphics.Color.rgb(125, 211, 252),
+            87f to Pal.green, f + 3f to Pal.green, f + 5f to Pal.amber, f + 9f to Pal.red)
+    }
 
     private inline fun metric(
         c: Canvas, x: Float, y: Float, w: Float, h: Float, col: Int, label: String,
@@ -489,8 +498,9 @@ class DashView(
 
         // muherrik temperaturu
         val tv = temp.v
-        val tc = if (has("05")) colorScale(tv, tempStops) else Pal.dim
-        metric(c, lx, rows[0], cw, ch, tc, "Mühərrik temperaturu",
+        val tc = if (has("05")) colorScale(tv, tempStops()) else Pal.dim
+        val th0 = health.thermo.verdict
+        metric(c, lx, rows[0], cw, ch, tc, if (th0.level >= 1) "${th0.title} ›" else "Temperatur ›",
             if (has("05")) f(tv, 0) else "--", if (has("05")) tc else Pal.dim, "°C", tv / 110f, tc) { x, y ->
             ic.thermometer(c, x, y, 28f, tv / 110f, tc, fr(pHeat))
         }
@@ -983,6 +993,52 @@ class DashView(
         text(c, "Aralığın başlanğıcı, km/s · \"2/5\": toplanan dəqiqə", 372f, 368f, 10f, Pal.dim)
     }
 
+    // ================= 11. Termostat ve ventilyator =================
+    private fun drawThermo(c: Canvas) {
+        val h = health.thermo
+        val v = h.verdict
+        val col = levelCol(v.level)
+        card(c, 84f, 62f, 344f, 378f)
+        text(c, "İndi", 100f, 86f, 11.5f, Pal.muted)
+        val tc = if (has("05")) colorScale(temp.v, tempStops()) else Pal.dim
+        val w = text(c, if (has("05")) f(temp.v, 0) else "--", 100f, 122f, 34f, tc, bold)
+        text(c, "°C", 106f + w, 122f, 13f, Pal.muted)
+        text(c, fit(v.title, 15f, 228f, bold), 100f, 152f, 15f, col, bold)
+        var y = 174f
+        for (a in v.advice) {
+            for (l in wrap(a, 11.5f, 228f)) { text(c, l, 100f, y, 11.5f, Pal.ink, reg); y += 15f }
+            y += 5f
+        }
+        if (has("05") && temp.v > health.fanC + 5) text(c, "Ventilyatoru yoxlayın!", 100f, 296f, 13f, Pal.red, bold)
+        text(c, "Xəbərdarlıq: ${f((health.fanC + 5).toFloat(), 0)}°C-dən yuxarı 1 dəqiqə", 100f, 317f, 10.5f, Pal.dim)
+        rr(c, fanBtn.left, fanBtn.top, fanBtn.right, fanBtn.bottom, 10f, withAlpha(Pal.green, 0.18f))
+        text(c, "Ventilyator: ${f(health.fanC.toFloat(), 0)}°C ›", fanBtn.centerX(), fanBtn.centerY() + 4.5f, 13f, Pal.green, bold, Paint.Align.CENTER)
+
+        card(c, 354f, 62f, 832f, 378f)
+        text(c, "Soyuq başlanğıcda 85°C-yə çatma müddəti, dəqiqə", 372f, 86f, 12.5f, Pal.ink, bold)
+        fun m(x: Double?) = x?.let { String.format(Locale.US, "%.1f dəq", it) } ?: "--"
+        text(c, "Normal", 372f, 110f, 10.5f, Pal.muted); text(c, m(h.baseline), 372f, 130f, 15f, Pal.ink, bold)
+        text(c, "Son 3 başlanğıc", 524f, 110f, 10.5f, Pal.muted); text(c, m(h.recent), 524f, 130f, 15f, col.takeIf { v.level >= 0 } ?: Pal.ink, bold)
+        val shown = h.colds.filter { it.minutes != null }.takeLast(20).map { it.minutes!! }
+        val hi = max(18.0, (shown.maxOrNull() ?: 0.0) + 2)
+        fun yOf(x: Double) = (330 - x / hi * 170).toFloat()
+        p.style = Paint.Style.FILL; p.color = withAlpha(Pal.amber, 0.6f)
+        c.drawRect(412f, yOf(WARM_LIMIT_MIN), 812f, yOf(WARM_LIMIT_MIN) + 1f, p)
+        text(c, "15", 402f, yOf(WARM_LIMIT_MIN) + 4f, 10f, Pal.dim, mono, Paint.Align.RIGHT)
+        text(c, "0", 402f, 334f, 10f, Pal.dim, mono, Paint.Align.RIGHT)
+        if (shown.isEmpty()) text(c, "Hələ soyuq başlanğıc yazılmayıb", 612f, 260f, 12f, Pal.dim, med, Paint.Align.CENTER)
+        else {
+            fun xOf(i: Int) = if (shown.size == 1) 610f else 412f + 400f * i / (shown.size - 1)
+            p.style = Paint.Style.STROKE; p.strokeWidth = 2f; p.color = Pal.blue
+            for (i in 1 until shown.size) c.drawLine(xOf(i - 1), yOf(shown[i - 1]), xOf(i), yOf(shown[i]), p)
+            p.style = Paint.Style.FILL
+            for (i in shown.indices) c.drawCircle(xOf(i), yOf(shown[i]), 3.5f, p)
+        }
+        val road = h.trips.lastOrNull { it.highway }
+        val text2 = if (road == null) "Trassada soyuma: hələ yoxlanmayıb" else if (road.dropped) "Son trassa gedişində temperatur düşüb" else "Son trassa gedişində temperatur sabit qalıb"
+        text(c, text2, 372f, 362f, 11.5f, if (road?.dropped == true) Pal.red else soft, med)
+    }
+
     // ================= 3. Diaqnostika =================
     private fun diagRow(c: Canvas, x: Float, cy: Float, col: Int, label: String, value: String, valueCol: Int, icon: (Float, Float) -> Unit) {
         tile(c, x + 16f, cy - 22f, 44f, col)
@@ -1239,6 +1295,9 @@ class DashView(
         else if (screen == 9 && x in 76f..138f && y in 12f..52f) screen = 3
         else if (screen == 0 && spdDialR.contains(x, y)) { screen = 10; host.loadHealth() }
         else if (screen == 10 && x in 76f..138f && y in 12f..52f) screen = 0
+        else if (screen == 0 && tempCardR.contains(x, y)) { screen = 11; host.loadHealth() }
+        else if (screen == 11 && x in 76f..138f && y in 12f..52f) screen = 0
+        else if (screen == 11 && fanBtn.contains(x, y)) host.editFanTemp()
         else if (screen == 0 && tripBtn.contains(x, y)) { if (host.recorder.trip == null) host.startTrip() else screen = 3 }
         invalidate()
         performClick()

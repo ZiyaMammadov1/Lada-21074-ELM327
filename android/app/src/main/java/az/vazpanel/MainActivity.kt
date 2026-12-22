@@ -43,6 +43,8 @@ class MainActivity : Activity(), TripHost {
     private var gpsMoveAt = 0L
     private var gpsSeenAt = 0L
     private var parked: Park? = null
+    private val engine = EngineStart()
+    private val fan = FanMonitor()
     private val routeCache = HashMap<String, RouteTrip?>()
     private val ticker = android.os.Handler(android.os.Looper.getMainLooper())
     private val tick = object : Runnable {
@@ -60,6 +62,8 @@ class MainActivity : Activity(), TripHost {
             toast("Tətbiq yalnız oxuyur: ECU-ya heç nə yazılmır, ona görə xətalar buradan silinmir.")
         })
         recorder.voltOff = prefs.getFloat("vOff", 0f).toDouble()
+        recorder.fanC = fanTemp()
+        recorder.engine = engine
         dash.health = healthInfo(dash.health.history)
         dash.screen = prefs.getInt("screen", 0).let { if (it == 8) 8 else it.coerceIn(0, 3) }
         setContentView(dash)
@@ -96,6 +100,25 @@ class MainActivity : Activity(), TripHost {
             trackingOn()
             dash.notice("Trip avtomatik başladı", Pal.green)
         } else finishTrip(false, a.endAt)
+    }
+
+    // ---------- Termostat ve ventilyator ----------
+    private fun fanTemp() = prefs.getInt("fanC", FAN_DEFAULT.toInt()).toDouble()
+
+    override fun editFanTemp() {
+        val input = numberInput("Ventilyator neçə °C-də işə düşür", fanTemp().toInt())
+        AlertDialog.Builder(this).setTitle("Ventilyator temperaturu")
+            .setMessage("Xəbərdarlıq bundan 5°C yuxarı 1 dəqiqə qalanda verilir.")
+            .setView(input)
+            .setPositiveButton("Yadda saxla") { _, _ ->
+                val v = input.text.toString().toIntOrNull()
+                if (v == null || v !in 85..105) { toast("85–105 arası rəqəm yazın."); return@setPositiveButton }
+                prefs.edit().putInt("fanC", v).apply()
+                recorder.fanC = v.toDouble()
+                dash.health = healthInfo(dash.health.history)
+                dash.invalidate()
+            }
+            .setNegativeButton("Ləğv et", null).show()
     }
 
     // ---------- Masinin yeri ----------
@@ -389,7 +412,10 @@ class MainActivity : Activity(), TripHost {
         val s = if (raw.demo) raw else raw.copy(volt = shiftVolt(raw.volt, offset()))
         recorder.voltOff = if (s.demo) 0.0 else offset()
         s.fix?.let { if (recorder.trip?.taxi != true) recorder.onFix(it, now) }
+        val coolant = if (s.ecu == Link.OK) s.values["05"] else null
+        if (!s.demo) engine.feed(if (s.ecu == Link.OK) s.values["0C"]?.let { it > 400 } else null, coolant, now)
         recorder.onSnap(s, now)
+        if (fan.feed(coolant, fanTemp(), now)) dash.notice("Ventilyator işə düşməyib ola bilər: ${coolant?.toInt()}°C · yoxlayın", Pal.red)
         val engine = if (s.ecu == Link.OK) s.values["0C"]?.let { it > 400 } else null
         autoCheck(engine, s.ecu == Link.OK && (s.values["0D"] ?: 0.0) > 5)
         book.counted += kmCounter.feed(s, recorder.trip)
@@ -416,8 +442,9 @@ class MainActivity : Activity(), TripHost {
     private fun offset() = prefs.getFloat("vOff", 0f).toDouble()
 
     private fun healthInfo(h: VoltHistory, fuel: FuelHistory = dash.health.fuel, mix: MixHistory = dash.health.mix,
-        idle: IdleHistory = dash.health.idle, eco: EcoHistory = dash.health.eco) = HealthInfo(h, offset(),
-        if (prefs.contains("restV")) prefs.getFloat("restV", 0f).toDouble() else null, prefs.getLong("restAt", 0), fuel, mix, idle, eco)
+        idle: IdleHistory = dash.health.idle, eco: EcoHistory = dash.health.eco,
+        thermo: ThermoHistory = dash.health.thermo) = HealthInfo(h, offset(),
+        if (prefs.contains("restV")) prefs.getFloat("restV", 0f).toDouble() else null, prefs.getLong("restAt", 0), fuel, mix, idle, eco, thermo, fanTemp())
 
     /** Bitmis gedislerin tipik gerginliyi bir defe hesablanib yekuna yazilir (vMed: -1 = melumat azdir). */
     override fun loadHealth() {
@@ -429,9 +456,10 @@ class MainActivity : Activity(), TripHost {
             val mix = ArrayList<MixTrip>()
             val idle = ArrayList<IdleTrip>()
             val eco = ArrayList<EcoBin>()
+            val thermo = ArrayList<ThermoTrip>()
             for (t in store.list().filter { it.done && it.demo == demo && !it.taxi }.sortedBy { it.start }) {
                 fuelTrip(t)?.let { fuel += it }
-                if ("vMed" !in t.n || "mix" !in t.n || "idle" !in t.n || "eco" !in t.n) {
+                if ("vMed" !in t.n || "mix" !in t.n || "idle" !in t.n || "eco" !in t.n || "th" !in t.n) {
                     val log = store.load(t.id)
                     t.n["vMed"] = tripVolt(log, t.start.toLong()) ?: -1.0
                     val x = tripMix(log, t.start.toLong())
@@ -440,6 +468,14 @@ class MainActivity : Activity(), TripHost {
                     t.n["idle"] = 1.0
                     for (b in tripEco(log)) { t.n["eco${b.from}K"] = b.km; t.n["eco${b.from}L"] = b.liters; t.n["eco${b.from}S"] = b.sec }
                     t.n["eco"] = 1.0
+                    val h = tripThermo(log, t.start.toLong(), t.n["engAt"]?.toLong(), t.n["engTmp"])
+                    t.n["th"] = 1.0
+                    t.n["thC"] = if (h.cold) 1.0 else 0.0
+                    t.n["thS"] = h.startTmp
+                    h.minutes?.let { t.n["thM"] = it }
+                    t.n["thL"] = if (h.late) 1.0 else 0.0
+                    t.n["thH"] = if (h.highway) 1.0 else 0.0
+                    t.n["thD"] = if (h.dropped) 1.0 else 0.0
                     q.mean?.let { t.n["idleM"] = it }
                     q.dev?.let { t.n["idleD"] = it }
                     x.idle?.let { t.n["mixI"] = it }
@@ -449,12 +485,14 @@ class MainActivity : Activity(), TripHost {
                 mix += MixTrip(t.start.toLong(), t.n["mixI"], t.n["mixL"])
                 idle += IdleTrip(t.start.toLong(), t.n["idleM"], t.n["idleD"])
                 for (f in ECO_BINS) t.n["eco${f}S"]?.let { s -> eco += EcoBin(f, t.n["eco${f}K"] ?: 0.0, t.n["eco${f}L"] ?: 0.0, s) }
+                thermo += ThermoTrip(t.start.toLong(), t.n["thC"] == 1.0, t.n["thS"] ?: 0.0, t.n["thM"], t.n["thL"] == 1.0,
+                    t.n["thH"] == 1.0, t.n["thD"] == 1.0)
                 val m = t.n.getValue("vMed")
                 if (m > 0) rows += VoltTrip(t.start.toLong(), if (demo) m else m - (t.n["vOff"] ?: 0.0) + off)
             }
             val m = MixHistory(mix)
             val iq = IdleHistory(idle, lean = m.idle != null && m.idle >= MIX_WARN)
-            runOnUiThread { dash.health = healthInfo(VoltHistory(rows), FuelHistory(fuel), m, iq, EcoHistory(eco)); dash.invalidate() }
+            runOnUiThread { dash.health = healthInfo(VoltHistory(rows), FuelHistory(fuel), m, iq, EcoHistory(eco), ThermoHistory(thermo)); dash.invalidate() }
         }
     }
 

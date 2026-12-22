@@ -99,4 +99,6 @@ class HealthInfo(
     val mix: MixHistory = MixHistory(),
     val idle: IdleHistory = IdleHistory(),
     val eco: EcoHistory = EcoHistory(),
+    val thermo: ThermoHistory = ThermoHistory(),
+    val fanC: Double = FAN_DEFAULT,
 )
