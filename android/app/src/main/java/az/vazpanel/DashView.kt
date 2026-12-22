@@ -33,7 +33,8 @@ class Smooth {
  * 5 Yanacaq serfiyyati (Paneldeki serfiyyat kartindan acilir),
  * 6 Yanacaq qarisigi (Sensorlar sehifesindeki birlesmis kartdan acilir),
  * 7 Bos gedis (Paneldeki dovr sayi gostericisinden acilir),
- * 8 Servis (menyuda), 9 Marsrutlar (Trip sehifesinden acilir).
+ * 8 Servis (menyuda), 9 Marsrutlar (Trip sehifesinden acilir),
+ * 10 Qenaetli suret (Paneldeki suret gostericisinden acilir).
  */
 class DashView(
     ctx: Context,
@@ -71,6 +72,7 @@ class DashView(
     private var fuelSel: FuelGroup? = null
     private val mixCardR = RectF(84f, 225f, 453.5f, 378f)
     private val rpmDialR = RectF(282f, 96f, 456f, 332f)
+    private val spdDialR = RectF(464f, 96f, 638f, 332f)
     private var hasL100 = false
     private var maxSpd = 0f
     private var upBase = -1f
@@ -243,6 +245,7 @@ class DashView(
             7 -> drawIdle(c)
             8 -> service.draw(c)
             9 -> routes.draw(c)
+            10 -> drawEco(c)
             else -> trips.draw(c)
         }
         drawConsole(c)
@@ -363,6 +366,10 @@ class DashView(
             9 -> {
                 text(c, "‹ Geri", 88f, 38f, 13f, Pal.green, bold)
                 text(c, "Marşrutlar", 142f, 38f, 15f, Pal.ink, bold)
+            }
+            10 -> {
+                text(c, "‹ Geri", 88f, 38f, 13f, Pal.green, bold)
+                text(c, "Qənaətli sürət", 142f, 38f, 15f, Pal.ink, bold)
             }
             8 -> {
                 val e = 88f + text(c, "Servis", 88f, 40f, 22f, Pal.ink, bold)
@@ -532,8 +539,13 @@ class DashView(
         gauge(c, h2, 222f, 66f, sv / 200f, if (has("0D")) Pal.blue else Pal.dim,
             listOf("0", "40", "80", "120", "160", "200"), 1f, if (has("0D")) f(sv, 0) else "--", "km/s")
         bar(c, h2 - 76f, 300f, 152f, sv / 200f, Pal.blue)
-        val mw = text(c, "Maks: ", h2 - 76f, 323f, 12.5f, Pal.muted, med)
-        text(c, "${f(maxSpd, 0)} km/s", h2 - 76f + mw, 323f, 12.5f, Pal.ink, bold)
+        val eb = health.eco.best
+        if (eb != null) text(c, "Qənaətli: ${eb.range}", h2 - 76f, 323f, 12.5f, Pal.green, bold)
+        else {
+            val mw = text(c, "Maks: ", h2 - 76f, 323f, 12.5f, Pal.muted, med)
+            text(c, "${f(maxSpd, 0)} km/s", h2 - 76f + mw, 323f, 12.5f, Pal.ink, bold)
+        }
+        text(c, "›", h2 + 76f, 126f, 18f, Pal.muted, bold, Paint.Align.RIGHT)
 
         // trip zolagi
         val rec = host.recorder
@@ -930,6 +942,47 @@ class DashView(
         for (i in shown.indices) c.drawCircle(xOf(i), yOf(shown[i]), 3.5f, p)
     }
 
+    // ================= 10. Qenaetli suret =================
+    private fun drawEco(c: Canvas) {
+        val h = health.eco
+        val best = h.best
+        card(c, 84f, 62f, 344f, 378f)
+        text(c, "Ən qənaətli sürət", 100f, 86f, 11.5f, Pal.muted)
+        val w = text(c, best?.range ?: "--", 100f, 128f, 36f, if (best != null) Pal.green else Pal.dim, bold)
+        text(c, "km/s", 106f + w, 128f, 13f, Pal.muted)
+        var y = 156f
+        fun para(s: String, col: Int, size: Float = 12f) {
+            for (l in wrap(s, size, 228f)) { text(c, l, 100f, y, size, col, reg); y += size + 4f }
+            y += 8f
+        }
+        if (best == null) para("Ən azı iki sürət aralığında 5 dəqiqəlik sabit sürüş toplanmalıdır.", Pal.ink)
+        else {
+            para("${String.format(Locale.US, "%.1f", best.l100)} L/100 km", Pal.ink, 15f)
+            val o = h.other
+            val save = h.saving
+            if (o != null && save != null) para("${o.range} əvəzinə ${best.range} km/s ilə 100 km-də ${String.format(Locale.US, "%.1f", save)} L az yandırarsınız.", Pal.ink)
+        }
+        para("Yalnız isti mühərrik və 30 saniyəlik sakit sürüş sayılır (sürət ±8 km/s oynaya bilər).", Pal.dim, 10.5f)
+
+        card(c, 354f, 62f, 832f, 378f)
+        text(c, "Sürət aralığı üzrə sərfiyyat, L/100 km", 372f, 86f, 12.5f, Pal.ink, bold)
+        val top = h.bins.mapNotNull { it.l100 }.maxOrNull() ?: 10.0
+        for ((i, b) in h.bins.withIndex()) {
+            val x = 368f + i * 51f
+            val v = b.l100
+            text(c, "${b.from}", x + 20f, 346f, 11f, if (b === best) Pal.green else soft, bold, Paint.Align.CENTER)
+            if (v != null) {
+                val bh = (v / top * 200).toFloat()
+                rr(c, x + 4f, 328f - bh, x + 36f, 328f, 6f, if (b === best) Pal.green else withAlpha(Pal.blue, 0.75f))
+                text(c, String.format(Locale.US, "%.1f", v), x + 20f, 321f - bh, 11.5f, Pal.ink, bold, Paint.Align.CENTER)
+            } else {
+                rr(c, x + 4f, 320f, x + 36f, 328f, 3f, android.graphics.Color.rgb(28, 32, 38))
+                if (b.sec > 0) text(c, "${(b.sec / 60).toInt()}/5", x + 20f, 312f, 10f, Pal.dim, reg, Paint.Align.CENTER)
+            }
+        }
+        text(c, "Aralığın başlanğıcı, km/s · \"2/5\": toplanan dəqiqə", 372f, 368f, 10f, Pal.dim)
+    }
+
     // ================= 3. Diaqnostika =================
     private fun diagRow(c: Canvas, x: Float, cy: Float, col: Int, label: String, value: String, valueCol: Int, icon: (Float, Float) -> Unit) {
         tile(c, x + 16f, cy - 22f, 44f, col)
@@ -1184,6 +1237,8 @@ class DashView(
         else if (screen == 0 && rpmDialR.contains(x, y)) { screen = 7; host.loadHealth() }
         else if (screen == 7 && x in 76f..138f && y in 12f..52f) screen = 0
         else if (screen == 9 && x in 76f..138f && y in 12f..52f) screen = 3
+        else if (screen == 0 && spdDialR.contains(x, y)) { screen = 10; host.loadHealth() }
+        else if (screen == 10 && x in 76f..138f && y in 12f..52f) screen = 0
         else if (screen == 0 && tripBtn.contains(x, y)) { if (host.recorder.trip == null) host.startTrip() else screen = 3 }
         invalidate()
         performClick()

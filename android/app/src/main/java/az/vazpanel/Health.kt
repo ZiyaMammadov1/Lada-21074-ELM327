@@ -98,4 +98,5 @@ class HealthInfo(
     val fuel: FuelHistory = FuelHistory(),
     val mix: MixHistory = MixHistory(),
     val idle: IdleHistory = IdleHistory(),
+    val eco: EcoHistory = EcoHistory(),
 )

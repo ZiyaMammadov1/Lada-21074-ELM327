@@ -237,6 +237,20 @@ class ScreenTest {
         check("gps zeif", v)
     }
 
+    @Test fun ecoPageOpensFromSpeedDial() {
+        val v = view()
+        v.update(snap(now, 5)); v.conOpen = false; v.screen = 0
+        check("panel", v)
+        tap(v, 550f, 220f)
+        assertEquals(10, v.screen)
+        check("qenaet bos", v)
+        v.health = HealthInfo(eco = EcoHistory(ECO_BINS.map { EcoBin(it, 10.0, 0.7 + Math.abs(it - 60) * 0.006, if (it > 90) 120.0 else 900.0) }))
+        check("qenaet dolu", v)
+        tap(v, 100f, 32f)
+        assertEquals(0, v.screen)
+        check("panel ipucu", v)
+    }
+
     @Test fun consoleOpensOnEveryPage() {
         val v = view()
         v.update(snap(now, 5)); v.update(snap(now, 5, false))
