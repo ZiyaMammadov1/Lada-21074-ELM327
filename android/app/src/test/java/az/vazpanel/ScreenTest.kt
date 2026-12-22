@@ -165,6 +165,20 @@ class ScreenTest {
         assertEquals(1, v.screen)
     }
 
+    @Test fun idlePageOpensFromRpmDial() {
+        val v = view()
+        v.update(snap(now, 5)); v.conOpen = false; v.screen = 0
+        check("panel", v)
+        tap(v, 367f, 220f)
+        assertEquals(7, v.screen)
+        check("bos gedis bos", v)
+        v.health = HealthInfo(idle = IdleHistory((0..24).map { IdleTrip(it.toLong(), 1050.0 + it, 120.0 + it * 4) }, lean = true))
+        check("bos gedis dolu", v)
+        tap(v, 100f, 32f)
+        assertEquals(0, v.screen)
+        check("panel xeberdarliqla", v)
+    }
+
     @Test fun consoleOpensOnEveryPage() {
         val v = view()
         v.update(snap(now, 5)); v.update(snap(now, 5, false))

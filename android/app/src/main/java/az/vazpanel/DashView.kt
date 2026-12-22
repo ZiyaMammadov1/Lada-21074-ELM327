@@ -31,7 +31,8 @@ class Smooth {
  * ekrana gore miqyaslanir. Ekranlar: 0 Panel, 1 Sensor, 2 Diaqnoz, 3 Trip,
  * 4 Generator (menyuda yoxdur, Paneldeki gerginlik kartindan acilir),
  * 5 Yanacaq serfiyyati (Paneldeki serfiyyat kartindan acilir),
- * 6 Yanacaq qarisigi (Sensorlar sehifesindeki birlesmis kartdan acilir).
+ * 6 Yanacaq qarisigi (Sensorlar sehifesindeki birlesmis kartdan acilir),
+ * 7 Bos gedis (Paneldeki dovr sayi gostericisinden acilir).
  */
 class DashView(
     ctx: Context,
@@ -66,6 +67,7 @@ class DashView(
     private val fuelCardR = RectF(650f, 170.5f, 832f, 378f)
     private var fuelSel: FuelGroup? = null
     private val mixCardR = RectF(84f, 225f, 453.5f, 378f)
+    private val rpmDialR = RectF(282f, 96f, 456f, 332f)
     private var hasL100 = false
     private var maxSpd = 0f
     private var upBase = -1f
@@ -235,6 +237,7 @@ class DashView(
             4 -> drawGenerator(c)
             5 -> drawFuel(c)
             6 -> drawMix(c)
+            7 -> drawIdle(c)
             else -> trips.draw(c)
         }
         drawConsole(c)
@@ -362,6 +365,10 @@ class DashView(
             6 -> {
                 text(c, "‹ Geri", 88f, 38f, 13f, Pal.green, bold)
                 text(c, "Yanacaq qarışığı", 142f, 38f, 15f, Pal.ink, bold)
+            }
+            7 -> {
+                text(c, "‹ Geri", 88f, 38f, 13f, Pal.green, bold)
+                text(c, "Boş gediş", 142f, 38f, 15f, Pal.ink, bold)
             }
             else -> {
                 titleEnd = 88f + text(c, "Diaqnostika", 88f, 40f, 22f, Pal.ink, bold)
@@ -494,11 +501,15 @@ class DashView(
         tile(c, h1 - 76f, 104f, 32f, rc)
         ic.piston(c, h1 - 60f, 120f, 22f, rc, fr(pPiston))
         text(c, "Dövr sayı", h1 - 34f, 125f, 13.5f, soft, med)
+        text(c, "›", h1 + 76f, 126f, 18f, Pal.muted, bold, Paint.Align.RIGHT)
         gauge(c, h1, 222f, 66f, r / 7000f, rc, listOf("0", "1", "2", "3", "4", "5", "6", "7"), 5f / 7f,
             if (has("0C")) f(r, 0) else "--", "dövr/dəq")
         bar(c, h1 - 76f, 300f, 152f, r / 7000f, rc)
         val st = when { r >= 5000f -> "Qırmızı zona"; r >= 4500f -> "Yüksək dövr"; else -> "Normal" }
-        text(c, if (has("0C")) st else "Məlumat yoxdur", h1 - 76f, 323f, 12.5f, rc, bold)
+        // tarixcede bos gedis problemi varsa, adi "Normal" yazisinin yerinde gorunur
+        val iv = health.idle.verdict
+        if (iv.level >= 1 && r < 4500f) text(c, fit(iv.title, 12.5f, 160f, bold), h1 - 76f, 323f, 12.5f, levelCol(iv.level), bold)
+        else text(c, if (has("0C")) st else "Məlumat yoxdur", h1 - 76f, 323f, 12.5f, rc, bold)
 
         val sv = spd.v.coerceAtLeast(0f)
         tile(c, h2 - 76f, 104f, 32f, Pal.blue)
@@ -853,6 +864,57 @@ class DashView(
         for (i in shown.indices) c.drawCircle(xOf(i), yOf(shown[i]), 3.5f, p)
     }
 
+    // ================= 7. Bos gedis sehifesi =================
+    private fun drawIdle(c: Canvas) {
+        val h = health.idle
+        val v = h.verdict
+        val col = levelCol(v.level)
+        card(c, 84f, 62f, 344f, 378f)
+        text(c, "İndi", 100f, 86f, 11.5f, Pal.muted)
+        val w = text(c, if (has("0C")) f(rpm.v, 0) else "--", 100f, 126f, 34f, if (has("0C")) Pal.ink else Pal.dim, bold)
+        text(c, "dövr/dəq", 106f + w, 126f, 12f, Pal.muted)
+        text(c, "Orta (son 3 gediş)", 100f, 154f, 10.5f, Pal.muted)
+        text(c, h.mean?.let { f(it.toFloat(), 0) } ?: "--", 100f, 173f, 15f,
+            h.mean?.let { levelCol(idleMeanLevel(it)) } ?: Pal.dim, bold)
+        text(c, "Dalğalanma", 228f, 154f, 10.5f, Pal.muted)
+        text(c, h.dev?.let { "±" + f(it.toFloat(), 0) } ?: "--", 228f, 173f, 15f,
+            h.dev?.let { levelCol(idleDevLevel(it)) } ?: Pal.dim, bold)
+        text(c, fit(v.title, 15f, 228f, bold), 100f, 212f, 15f, col, bold)
+        var y = 236f
+        for (a in v.advice) {
+            for (l in wrap(a, 11.5f, 228f)) { text(c, l, 100f, y, 11.5f, Pal.ink, reg); y += 15f }
+            y += 5f
+        }
+        text(c, "İsti mühərrik, maşın dayanıb", 100f, 362f, 10.5f, Pal.dim)
+
+        card(c, 354f, 62f, 832f, 378f)
+        val used = h.trips.filter { it.mean != null && it.dev != null }.takeLast(20)
+        idleChart(c, "Dalğalanma (±dövr)", used.map { it.dev!! }, 0.0, max(200.0, (used.maxOfOrNull { it.dev!! } ?: 0.0) + 20),
+            listOf(IDLE_WARN to Pal.amber, IDLE_BAD to Pal.red), 74f)
+        idleChart(c, "Orta dövr", used.map { it.mean!! }, min(600.0, (used.minOfOrNull { it.mean!! } ?: 600.0) - 20),
+            max(1100.0, (used.maxOfOrNull { it.mean!! } ?: 0.0) + 20), listOf(IDLE_LOW to Pal.amber, IDLE_HIGH to Pal.amber), 220f)
+    }
+
+    private fun idleChart(c: Canvas, title: String, shown: List<Double>, lo: Double, hi: Double, lines: List<Pair<Double, Int>>, top: Float) {
+        text(c, title, 372f, top + 13f, 12.5f, Pal.ink, bold)
+        val y0 = top + 26f; val y1 = top + 126f
+        fun yOf(x: Double) = (y1 - (x - lo) / (hi - lo) * (y1 - y0)).toFloat()
+        p.style = Paint.Style.FILL
+        for ((lv, lc) in lines) {
+            p.color = withAlpha(lc, 0.6f); c.drawRect(412f, yOf(lv), 812f, yOf(lv) + 1f, p)
+            text(c, f(lv.toFloat(), 0), 402f, yOf(lv) + 4f, 10f, Pal.dim, mono, Paint.Align.RIGHT)
+        }
+        if (shown.isEmpty()) {
+            text(c, "Hələ uyğun gediş yoxdur", 612f, (y0 + y1) / 2 + 4f, 11.5f, Pal.dim, med, Paint.Align.CENTER)
+            return
+        }
+        fun xOf(i: Int) = if (shown.size == 1) 610f else 412f + 400f * i / (shown.size - 1)
+        p.style = Paint.Style.STROKE; p.strokeWidth = 2f; p.color = Pal.purple
+        for (i in 1 until shown.size) c.drawLine(xOf(i - 1), yOf(shown[i - 1]), xOf(i), yOf(shown[i]), p)
+        p.style = Paint.Style.FILL
+        for (i in shown.indices) c.drawCircle(xOf(i), yOf(shown[i]), 3.5f, p)
+    }
+
     // ================= 3. Diaqnostika =================
     private fun diagRow(c: Canvas, x: Float, cy: Float, col: Int, label: String, value: String, valueCol: Int, icon: (Float, Float) -> Unit) {
         tile(c, x + 16f, cy - 22f, 44f, col)
@@ -1087,6 +1149,8 @@ class DashView(
         else if (screen == 4 && calBtn.contains(x, y)) host.calibrate()
         else if (screen == 1 && mixCardR.contains(x, y)) { screen = 6; host.loadHealth() }
         else if (screen == 6 && x in 76f..138f && y in 12f..52f) screen = 1
+        else if (screen == 0 && rpmDialR.contains(x, y)) { screen = 7; host.loadHealth() }
+        else if (screen == 7 && x in 76f..138f && y in 12f..52f) screen = 0
         else if (screen == 0 && tripBtn.contains(x, y)) { if (host.recorder.trip == null) host.startTrip() else screen = 3 }
         invalidate()
         performClick()

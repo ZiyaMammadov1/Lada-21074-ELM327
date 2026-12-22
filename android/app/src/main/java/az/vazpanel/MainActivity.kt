@@ -272,8 +272,9 @@ class MainActivity : Activity(), TripHost {
     // ---------- Generator sagligi ----------
     private fun offset() = prefs.getFloat("vOff", 0f).toDouble()
 
-    private fun healthInfo(h: VoltHistory, fuel: FuelHistory = dash.health.fuel, mix: MixHistory = dash.health.mix) = HealthInfo(h, offset(),
-        if (prefs.contains("restV")) prefs.getFloat("restV", 0f).toDouble() else null, prefs.getLong("restAt", 0), fuel, mix)
+    private fun healthInfo(h: VoltHistory, fuel: FuelHistory = dash.health.fuel, mix: MixHistory = dash.health.mix,
+        idle: IdleHistory = dash.health.idle) = HealthInfo(h, offset(),
+        if (prefs.contains("restV")) prefs.getFloat("restV", 0f).toDouble() else null, prefs.getLong("restAt", 0), fuel, mix, idle)
 
     /** Bitmis gedislerin tipik gerginliyi bir defe hesablanib yekuna yazilir (vMed: -1 = melumat azdir). */
     override fun loadHealth() {
@@ -283,22 +284,30 @@ class MainActivity : Activity(), TripHost {
             val rows = ArrayList<VoltTrip>()
             val fuel = ArrayList<FuelTrip>()
             val mix = ArrayList<MixTrip>()
+            val idle = ArrayList<IdleTrip>()
             for (t in store.list().filter { it.done && it.demo == demo }.sortedBy { it.start }) {
                 fuelTrip(t)?.let { fuel += it }
-                if ("vMed" !in t.n || "mix" !in t.n) {
+                if ("vMed" !in t.n || "mix" !in t.n || "idle" !in t.n) {
                     val log = store.load(t.id)
                     t.n["vMed"] = tripVolt(log, t.start.toLong()) ?: -1.0
                     val x = tripMix(log, t.start.toLong())
                     t.n["mix"] = 1.0
+                    val q = tripIdle(log, t.start.toLong())
+                    t.n["idle"] = 1.0
+                    q.mean?.let { t.n["idleM"] = it }
+                    q.dev?.let { t.n["idleD"] = it }
                     x.idle?.let { t.n["mixI"] = it }
                     x.load?.let { t.n["mixL"] = it }
                     store.summary(t)
                 }
                 mix += MixTrip(t.start.toLong(), t.n["mixI"], t.n["mixL"])
+                idle += IdleTrip(t.start.toLong(), t.n["idleM"], t.n["idleD"])
                 val m = t.n.getValue("vMed")
                 if (m > 0) rows += VoltTrip(t.start.toLong(), if (demo) m else m - (t.n["vOff"] ?: 0.0) + off)
             }
-            runOnUiThread { dash.health = healthInfo(VoltHistory(rows), FuelHistory(fuel), MixHistory(mix)); dash.invalidate() }
+            val m = MixHistory(mix)
+            val iq = IdleHistory(idle, lean = m.idle != null && m.idle >= MIX_WARN)
+            runOnUiThread { dash.health = healthInfo(VoltHistory(rows), FuelHistory(fuel), m, iq); dash.invalidate() }
         }
     }
 
