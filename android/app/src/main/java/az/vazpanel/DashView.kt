@@ -1156,7 +1156,7 @@ class DashView(
         }
         if (e.action != MotionEvent.ACTION_UP) return super.onTouchEvent(e)
         if (x < 72f) {
-            for (i in navY.indices) if (y >= navY[i] - 4f && y <= navY[i] + 62f) { screen = i; invalidate() }
+            for (i in navY.indices) if (y >= navY[i] - 4f && y <= navY[i] + 62f) { screen = if (i == 4) 8 else i; invalidate() }
         } else if (onBtn) {
             // Adapter: konsolu (yeniden) acir; Diaqnozda: Xetalari sil
             val open = trips.detail
