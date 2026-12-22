@@ -168,7 +168,7 @@ class MainActivity : Activity(), TripHost {
     @Suppress("OVERRIDE_DEPRECATION", "DEPRECATION")
     override fun onBackPressed() {
         when {
-            dash.screen >= 4 -> { dash.screen = 0; dash.invalidate() }
+            dash.screen >= 4 -> { dash.screen = if (dash.screen == 6) 1 else 0; dash.invalidate() }
             dash.screen == 3 && dash.trips.detail != null -> { dash.trips.close(); dash.invalidate() }
             recorder.trip != null -> moveTaskToBack(true)   // trip yazilir: tetbiq baglanmir
             else -> super.onBackPressed()
@@ -231,7 +231,7 @@ class MainActivity : Activity(), TripHost {
     }
 
     override fun onPause() {
-        prefs.edit().putInt("screen", if (dash.screen >= 4) 0 else dash.screen).apply()
+        prefs.edit().putInt("screen", if (dash.screen == 6) 1 else if (dash.screen >= 4) 0 else dash.screen).apply()
         super.onPause()
     }
 
@@ -272,8 +272,8 @@ class MainActivity : Activity(), TripHost {
     // ---------- Generator sagligi ----------
     private fun offset() = prefs.getFloat("vOff", 0f).toDouble()
 
-    private fun healthInfo(h: VoltHistory, fuel: FuelHistory = dash.health.fuel) = HealthInfo(h, offset(),
-        if (prefs.contains("restV")) prefs.getFloat("restV", 0f).toDouble() else null, prefs.getLong("restAt", 0), fuel)
+    private fun healthInfo(h: VoltHistory, fuel: FuelHistory = dash.health.fuel, mix: MixHistory = dash.health.mix) = HealthInfo(h, offset(),
+        if (prefs.contains("restV")) prefs.getFloat("restV", 0f).toDouble() else null, prefs.getLong("restAt", 0), fuel, mix)
 
     /** Bitmis gedislerin tipik gerginliyi bir defe hesablanib yekuna yazilir (vMed: -1 = melumat azdir). */
     override fun loadHealth() {
@@ -282,16 +282,23 @@ class MainActivity : Activity(), TripHost {
         store.run {
             val rows = ArrayList<VoltTrip>()
             val fuel = ArrayList<FuelTrip>()
+            val mix = ArrayList<MixTrip>()
             for (t in store.list().filter { it.done && it.demo == demo }.sortedBy { it.start }) {
                 fuelTrip(t)?.let { fuel += it }
-                if ("vMed" !in t.n) {
-                    t.n["vMed"] = tripVolt(store.load(t.id), t.start.toLong()) ?: -1.0
+                if ("vMed" !in t.n || "mix" !in t.n) {
+                    val log = store.load(t.id)
+                    t.n["vMed"] = tripVolt(log, t.start.toLong()) ?: -1.0
+                    val x = tripMix(log, t.start.toLong())
+                    t.n["mix"] = 1.0
+                    x.idle?.let { t.n["mixI"] = it }
+                    x.load?.let { t.n["mixL"] = it }
                     store.summary(t)
                 }
+                mix += MixTrip(t.start.toLong(), t.n["mixI"], t.n["mixL"])
                 val m = t.n.getValue("vMed")
                 if (m > 0) rows += VoltTrip(t.start.toLong(), if (demo) m else m - (t.n["vOff"] ?: 0.0) + off)
             }
-            runOnUiThread { dash.health = healthInfo(VoltHistory(rows), FuelHistory(fuel)); dash.invalidate() }
+            runOnUiThread { dash.health = healthInfo(VoltHistory(rows), FuelHistory(fuel), MixHistory(mix)); dash.invalidate() }
         }
     }
 

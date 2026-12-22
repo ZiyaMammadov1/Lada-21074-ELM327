@@ -249,6 +249,8 @@ class TripRecorder(private val sink: Sink) {
         for ((k, id) in KEYS) s.values[id]?.let { m[k] = it }
         voltOf(s)?.let { m["vlt"] = it }
         m["maf"]?.let { m["lh"] = litersPerHour(it) }
+        // cl = 1: ECU lyambdaya gore isleyir (qapali dovre), korreksiya yalniz bu halda menalidir
+        if ("st" in m) m["cl"] = if (s.fuelSys?.startsWith("qapalı") != false) 1.0 else 0.0
         vals = m
     }
 
@@ -392,7 +394,7 @@ class TripRecorder(private val sink: Sink) {
 
     companion object {
         const val GAP = 8000L
-        val KEYS = mapOf("rpm" to "0C", "spd" to "0D", "tmp" to "05", "thr" to "11", "lod" to "04", "maf" to "10", "lam" to "14")
+        val KEYS = mapOf("rpm" to "0C", "spd" to "0D", "tmp" to "05", "thr" to "11", "lod" to "04", "maf" to "10", "lam" to "14", "st" to "06", "lt" to "07")
         fun litersPerHour(maf: Double) = maf * 3600 / (14.7 * 745)
         fun voltOf(s: Snap) = s.volt?.let { Regex("[0-9]+(\\.[0-9]+)?").find(it)?.value?.toDoubleOrNull() }
     }

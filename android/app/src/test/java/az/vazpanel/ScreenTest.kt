@@ -152,6 +152,19 @@ class ScreenTest {
         check("panel xulase", v)
     }
 
+    @Test fun mixturePageOpensFromSensorCard() {
+        val v = view()
+        v.update(snap(now, 5)); v.conOpen = false; v.screen = 1
+        check("sensorlar", v)
+        tap(v, 200f, 300f)
+        assertEquals(6, v.screen)
+        check("qarisiq bos", v)
+        v.health = HealthInfo(mix = MixHistory((0..24).map { MixTrip(it.toLong(), 9.0 + it % 5, -1.0) }))
+        check("qarisiq dolu", v)
+        tap(v, 100f, 32f)
+        assertEquals(1, v.screen)
+    }
+
     @Test fun consoleOpensOnEveryPage() {
         val v = view()
         v.update(snap(now, 5)); v.update(snap(now, 5, false))

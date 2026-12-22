@@ -30,7 +30,8 @@ class Smooth {
  * Butun panel bir View-da cekilir: dizayn olculeri 844x390 vahiddir,
  * ekrana gore miqyaslanir. Ekranlar: 0 Panel, 1 Sensor, 2 Diaqnoz, 3 Trip,
  * 4 Generator (menyuda yoxdur, Paneldeki gerginlik kartindan acilir),
- * 5 Yanacaq serfiyyati (Paneldeki serfiyyat kartindan acilir).
+ * 5 Yanacaq serfiyyati (Paneldeki serfiyyat kartindan acilir),
+ * 6 Yanacaq qarisigi (Sensorlar sehifesindeki birlesmis kartdan acilir).
  */
 class DashView(
     ctx: Context,
@@ -64,6 +65,7 @@ class DashView(
     private val calBtn = RectF(100f, 324f, 328f, 360f)
     private val fuelCardR = RectF(650f, 170.5f, 832f, 378f)
     private var fuelSel: FuelGroup? = null
+    private val mixCardR = RectF(84f, 225f, 453.5f, 378f)
     private var hasL100 = false
     private var maxSpd = 0f
     private var upBase = -1f
@@ -232,6 +234,7 @@ class DashView(
             2 -> drawDiag(c)
             4 -> drawGenerator(c)
             5 -> drawFuel(c)
+            6 -> drawMix(c)
             else -> trips.draw(c)
         }
         drawConsole(c)
@@ -303,7 +306,7 @@ class DashView(
         p.color = Pal.line; c.drawRect(72f, -oy / k - 2f, 73f, H + oy / k + 2f, p)
         for (i in navY.indices) {
             val y = navY[i]
-            val on = i == (if (screen >= 4) 0 else screen)
+            val on = i == (if (screen == 6) 1 else if (screen >= 4) 0 else screen)
             if (on) rr(c, 8f, y, 64f, y + 58f, 13f, withAlpha(Pal.green, 0.13f))
             val col = if (on) Pal.green else Pal.muted
             when (i) {
@@ -355,6 +358,10 @@ class DashView(
             5 -> {
                 text(c, "‹ Geri", 88f, 38f, 13f, Pal.green, bold)
                 text(c, "Yanacaq sərfiyyatı", 142f, 38f, 15f, Pal.ink, bold)
+            }
+            6 -> {
+                text(c, "‹ Geri", 88f, 38f, 13f, Pal.green, bold)
+                text(c, "Yanacaq qarışığı", 142f, 38f, 15f, Pal.ink, bold)
             }
             else -> {
                 titleEnd = 88f + text(c, "Diaqnostika", 88f, 40f, 22f, Pal.ink, bold)
@@ -747,14 +754,7 @@ class DashView(
         sensorCard(c, cx(3), y0, w, h, Pal.purple, "Lyambda 2", "kat. sonra", if (has("15")) f(l2, 2) else "--", has("15"), "V", null) { x, y ->
             ic.wave(c, x, y, 30f, Pal.purple, fr(pWave2), 1.2f, 14f, (l2 - 0.1f) / 0.8f)
         }
-        val s1 = stft.v
-        sensorCard(c, cx(0), y1, w, h, Pal.teal, "Qısamüddətli korr.", null, if (has("06")) String.format(Locale.US, "%+.1f", s1) else "--", has("06"), "%", null) { x, y ->
-            ic.trimShort(c, x, y, 30f, Pal.teal, s1)
-        }
-        val s2 = ltft.v
-        sensorCard(c, cx(1), y1, w, h, Pal.teal, "Uzunmüddətli korr.", null, if (has("07")) String.format(Locale.US, "%+.1f", s2) else "--", has("07"), "%", null) { x, y ->
-            ic.trimLong(c, x, y, 30f, Pal.teal, s2, fr(pTrend))
-        }
+        mixCard(c)
         val ia = iat.v
         sensorCard(c, cx(2), y1, w, h, Pal.blue, "Daxil olan hava", null, if (has("0F")) f(ia, 0) else "--", has("0F"), "°C", null) { x, y ->
             ic.intake(c, x, y, 30f, ia / 80f, Pal.orange, fr(pIat), Pal.blue)
@@ -764,6 +764,93 @@ class DashView(
         sensorCard(c, cx(3), y1, w, h, Pal.green, "İşləmə vaxtı", null, ut, up >= 0, "dəq:san", null) { x, y ->
             ic.stopwatch(c, x, y, 30f, Pal.green, if (up < 0) 0f else up.toInt() * 6f)
         }
+    }
+
+    // ---------- Yanacaq qarisigi: Sensorlar sehifesindeki birlesmis kart ----------
+    private fun signed(x: Float) = String.format(Locale.US, "%+.1f", x)
+    private fun mixNow() = stft.v + (if (has("07")) ltft.v else 0f)
+
+    /** Canli veziyyet; tarixce xeberdarligi ondan ustundur. */
+    private fun mixStatus(): Pair<String, Int> {
+        val v = health.mix.verdict
+        if (v.level >= 1) return v.title to levelCol(v.level)
+        if (!has("06")) return "Məlumat yoxdur" to Pal.dim
+        if ((snap.values["05"] ?: 0.0) <= 70) return "Mühərrik hələ isinməyib" to Pal.muted
+        if (snap.fuelSys?.startsWith("qapalı") == false) return "Açıq dövrə" to Pal.muted
+        val x = mixNow()
+        return when {
+            x >= MIX_WARN -> "İndi kasıbdır" to Pal.amber
+            x <= -MIX_WARN -> "İndi zəngindir" to Pal.amber
+            else -> "Normal" to Pal.green
+        }
+    }
+
+    private fun mixSplit() = "Qısa ${signed(stft.v)} · Uzun ${if (has("07")) signed(ltft.v) else "--"}"
+
+    private fun mixCard(c: Canvas) {
+        val r = mixCardR
+        card(c, r.left, r.top, r.right, r.bottom)
+        tile(c, r.left + 16f, r.top + 16f, 48f, Pal.teal)
+        ic.trimShort(c, r.left + 40f, r.top + 40f, 30f, Pal.teal, mixNow())
+        text(c, "Yanacaq qarışığı", r.left + 76f, r.top + 36f, 13f, soft, med)
+        text(c, "›", r.right - 16f, r.top + 37f, 18f, Pal.muted, bold, Paint.Align.RIGHT)
+        val (word, col) = mixStatus()
+        text(c, fit(word, 12.5f, r.width() - 92f, bold), r.left + 76f, r.top + 57f, 12.5f, col, bold)
+        val w = text(c, if (has("06")) signed(mixNow()) else "--", r.left + 16f, r.top + 118f, 34f, if (has("06")) Pal.ink else Pal.dim, bold)
+        text(c, "% (cəm)", r.left + 22f + w, r.top + 118f, 11.5f, Pal.muted, reg)
+        text(c, if (has("06")) mixSplit() else "--", r.left + 16f, r.top + 141f, 11.5f, Pal.muted, reg)
+    }
+
+    // ================= 6. Yanacaq qarisigi sehifesi =================
+    private fun drawMix(c: Canvas) {
+        val v = health.mix.verdict
+        val col = levelCol(v.level)
+        card(c, 84f, 62f, 344f, 378f)
+        text(c, "İndi (qısa + uzun)", 100f, 86f, 11.5f, Pal.muted)
+        val w = text(c, if (has("06")) signed(mixNow()) else "--", 100f, 126f, 34f, if (has("06")) Pal.ink else Pal.dim, bold)
+        text(c, "%", 106f + w, 126f, 13f, Pal.muted)
+        if (has("06")) text(c, mixSplit(), 100f, 147f, 11.5f, Pal.muted)
+        val (word, wc) = mixStatus()
+        if (v.level < 1) text(c, fit("İndi: $word", 11.5f, 228f, med), 100f, 165f, 11.5f, wc, med)
+        text(c, "Gedişlər üzrə", 100f, 196f, 11f, Pal.muted)
+        text(c, fit(v.title, 15f, 228f, bold), 100f, 216f, 15f, col, bold)
+        var y = 240f
+        for (a in v.advice) {
+            for (l in wrap(a, 11.5f, 228f)) { text(c, l, 100f, y, 11.5f, Pal.ink, reg); y += 15f }
+            y += 5f
+        }
+        text(c, "+ kasıb · − zəngin", 100f, 362f, 10.5f, Pal.dim)
+
+        card(c, 354f, 62f, 832f, 378f)
+        mixChart(c, "Boş gedişdə", health.mix.trips.mapNotNull { it.idle }, health.mix.idle, 74f)
+        mixChart(c, "Yüklənmədə", health.mix.trips.mapNotNull { it.load }, health.mix.load, 220f)
+        text(c, "boz: sıfır · sarı: ±8% · qırmızı: ±12%", 816f, 368f, 10f, Pal.dim, reg, Paint.Align.RIGHT)
+    }
+
+    private fun mixChart(c: Canvas, title: String, all: List<Double>, last: Double?, top: Float) {
+        text(c, title, 372f, top + 13f, 12.5f, Pal.ink, bold)
+        text(c, "son 3 gediş: " + (last?.let { signed(it.toFloat()) + "%" } ?: "--"), 814f, top + 13f, 12f,
+            if (last == null) Pal.dim else levelCol(mixLevel(last)), bold, Paint.Align.RIGHT)
+        val shown = all.takeLast(20)
+        val y0 = top + 26f; val y1 = top + 126f
+        val range = max(15.0, (shown.maxOfOrNull { kotlin.math.abs(it) } ?: 0.0) + 2)
+        fun yOf(x: Double) = (y0 + (range - x) / (2 * range) * (y1 - y0)).toFloat()
+        p.style = Paint.Style.FILL
+        for ((lv, lc) in listOf(0.0 to Pal.muted, MIX_WARN to Pal.amber, -MIX_WARN to Pal.amber, MIX_BAD to Pal.red, -MIX_BAD to Pal.red)) {
+            p.color = withAlpha(lc, if (lv == 0.0) 0.8f else 0.45f); c.drawRect(412f, yOf(lv), 812f, yOf(lv) + 1f, p)
+        }
+        text(c, String.format(Locale.US, "+%.0f", range), 402f, y0 + 8f, 10f, Pal.dim, mono, Paint.Align.RIGHT)
+        text(c, "0", 402f, yOf(0.0) + 4f, 10f, Pal.dim, mono, Paint.Align.RIGHT)
+        text(c, String.format(Locale.US, "-%.0f", range), 402f, y1, 10f, Pal.dim, mono, Paint.Align.RIGHT)
+        if (shown.isEmpty()) {
+            text(c, "Hələ uyğun gediş yoxdur", 612f, yOf(0.0) - 8f, 11.5f, Pal.dim, med, Paint.Align.CENTER)
+            return
+        }
+        fun xOf(i: Int) = if (shown.size == 1) 610f else 412f + 400f * i / (shown.size - 1)
+        p.style = Paint.Style.STROKE; p.strokeWidth = 2f; p.color = Pal.teal
+        for (i in 1 until shown.size) c.drawLine(xOf(i - 1), yOf(shown[i - 1]), xOf(i), yOf(shown[i]), p)
+        p.style = Paint.Style.FILL
+        for (i in shown.indices) c.drawCircle(xOf(i), yOf(shown[i]), 3.5f, p)
     }
 
     // ================= 3. Diaqnostika =================
@@ -998,6 +1085,8 @@ class DashView(
         else if (screen == 5 && y in 68f..106f && x >= 366f) fuelSel = FuelGroup.values()[((x - 366f) / 154f).toInt().coerceIn(0, 2)]
         else if (screen == 4 && x in 76f..138f && y in 12f..52f) screen = 0
         else if (screen == 4 && calBtn.contains(x, y)) host.calibrate()
+        else if (screen == 1 && mixCardR.contains(x, y)) { screen = 6; host.loadHealth() }
+        else if (screen == 6 && x in 76f..138f && y in 12f..52f) screen = 1
         else if (screen == 0 && tripBtn.contains(x, y)) { if (host.recorder.trip == null) host.startTrip() else screen = 3 }
         invalidate()
         performClick()
