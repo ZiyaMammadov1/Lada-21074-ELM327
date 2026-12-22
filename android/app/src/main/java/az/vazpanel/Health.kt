@@ -95,4 +95,5 @@ class HealthInfo(
     val offset: Double = 0.0,
     val restVolt: Double? = null,
     val restAt: Long = 0,
+    val fuel: FuelHistory = FuelHistory(),
 )

@@ -29,7 +29,8 @@ class Smooth {
 /**
  * Butun panel bir View-da cekilir: dizayn olculeri 844x390 vahiddir,
  * ekrana gore miqyaslanir. Ekranlar: 0 Panel, 1 Sensor, 2 Diaqnoz, 3 Trip,
- * 4 Generator (menyuda yoxdur, Paneldeki gerginlik kartindan acilir).
+ * 4 Generator (menyuda yoxdur, Paneldeki gerginlik kartindan acilir),
+ * 5 Yanacaq serfiyyati (Paneldeki serfiyyat kartindan acilir).
  */
 class DashView(
     ctx: Context,
@@ -61,6 +62,8 @@ class DashView(
     internal var voltAlert = VoltAlert.NONE
     private val genCard = RectF(650f, 62f, 832f, 161f)
     private val calBtn = RectF(100f, 324f, 328f, 360f)
+    private val fuelCardR = RectF(650f, 170.5f, 832f, 378f)
+    private var fuelSel: FuelGroup? = null
     private var hasL100 = false
     private var maxSpd = 0f
     private var upBase = -1f
@@ -228,6 +231,7 @@ class DashView(
             1 -> drawSensors(c)
             2 -> drawDiag(c)
             4 -> drawGenerator(c)
+            5 -> drawFuel(c)
             else -> trips.draw(c)
         }
         drawConsole(c)
@@ -299,7 +303,7 @@ class DashView(
         p.color = Pal.line; c.drawRect(72f, -oy / k - 2f, 73f, H + oy / k + 2f, p)
         for (i in navY.indices) {
             val y = navY[i]
-            val on = i == (if (screen == 4) 0 else screen)
+            val on = i == (if (screen >= 4) 0 else screen)
             if (on) rr(c, 8f, y, 64f, y + 58f, 13f, withAlpha(Pal.green, 0.13f))
             val col = if (on) Pal.green else Pal.muted
             when (i) {
@@ -347,6 +351,10 @@ class DashView(
             4 -> {
                 text(c, "‹ Geri", 88f, 38f, 13f, Pal.green, bold)
                 text(c, "Generator və akkumulyator", 142f, 38f, 15f, Pal.ink, bold)
+            }
+            5 -> {
+                text(c, "‹ Geri", 88f, 38f, 13f, Pal.green, bold)
+                text(c, "Yanacaq sərfiyyatı", 142f, 38f, 15f, Pal.ink, bold)
             }
             else -> {
                 titleEnd = 88f + text(c, "Diaqnostika", 88f, 40f, 22f, Pal.ink, bold)
@@ -509,19 +517,8 @@ class DashView(
         text(c, fit(tl, 12.5f, 320f, bold), tripBtn.centerX(), tripBtn.centerY() + 4.5f, 12.5f, tcol, bold, Paint.Align.CENTER)
 
         // sag sutun
-        val rx = 650f
         generatorCard(c)
-        val lh = lph.v
-        metric(c, rx, rows[1], cw, ch, Pal.amber, "Sərfiyyat",
-            if (has("10")) f(lh, 2) else "--", if (has("10")) Pal.ink else Pal.dim, "L/saat", lh / 8f, Pal.amber) { x, y ->
-            ic.drop(c, x, y, 28f, Pal.amber, fr(pDrop))
-        }
-        val l1 = l100.v
-        metric(c, rx, rows[2], cw, ch, Pal.amber, "Ani sərfiyyat",
-            if (hasL100) f(l1, 1) else "––", if (hasL100) Pal.ink else Pal.dim, "L/100 km",
-            if (hasL100) l1 / 20f else 0f, Pal.amber) { x, y ->
-            ic.pump(c, x, y, 28f, Pal.amber, fr(pPump))
-        }
+        fuelCard(c)
     }
 
     // ---------- Generator: Paneldeki xulase karti ----------
@@ -604,6 +601,107 @@ class DashView(
             for ((i, t) in shown.withIndex()) c.drawCircle(xOf(i), yOf(t.volt), 3.5f, p)
         }
         for ((i, l) in wrap(s.advice, 12f, 444f).withIndex()) text(c, l, 372f, 346f + i * 17f, 12f, col, med)
+    }
+
+    // ---------- Serfiyyat: Paneldeki xulase karti ----------
+    private fun moving() = has("0D") && spd.v > 3 && hasL100
+
+    private fun fuelCard(c: Canvas) {
+        val g = health.fuel.main
+        val col = levelCol(g?.level ?: -1)
+        val r = fuelCardR
+        card(c, r.left, r.top, r.right, r.bottom)
+        tile(c, r.left + 14f, r.top + 14f, 46f, Pal.amber)
+        ic.drop(c, r.left + 37f, r.top + 37f, 28f, Pal.amber, fr(pDrop))
+        text(c, "Sərfiyyat", r.left + 74f, r.top + 42f, 11.5f, soft, reg)
+        text(c, "›", r.right - 16f, r.top + 43f, 17f, Pal.muted, bold, Paint.Align.RIGHT)
+        val x = r.left + 14f
+        val value = if (moving()) f(l100.v, 1) else if (has("10")) f(lph.v, 2) else "--"
+        val w = text(c, value, x, r.top + 102f, 34f, if (has("10")) Pal.ink else Pal.dim, bold)
+        text(c, if (moving()) "L/100 km" else "L/saat", x + w + 6f, r.top + 102f, 11.5f, Pal.muted, reg)
+        bar(c, x, r.top + 116f, r.width() - 28f, if (moving()) l100.v / 20f else lph.v / 8f, Pal.amber)
+        text(c, fit(g?.short ?: "Gediş yoxdur", 15f, r.width() - 28f, bold), x, r.top + 150f, 15f, col, bold)
+        if (g != null) {
+            text(c, fit("${g.group.title} · son gedişlər", 11f, r.width() - 28f), x, r.top + 169f, 11f, Pal.muted, reg)
+            val b = g.baseline
+            if (b != null) text(c, "Normal: ${String.format(Locale.US, "%.1f", b)} L/100", x, r.top + 186f, 11f, Pal.muted, reg)
+        }
+    }
+
+    // ================= 5. Serfiyyat sehifesi =================
+    private fun selectedGroup(): FuelGroupStats {
+        val h = health.fuel
+        return h.groups.firstOrNull { it.group == fuelSel } ?: h.main ?: h.groups[0]
+    }
+
+    private fun drawFuel(c: Canvas) {
+        val g = selectedGroup()
+        val col = levelCol(g.level)
+
+        card(c, 84f, 62f, 344f, 378f)
+        text(c, "İndi", 100f, 86f, 11.5f, Pal.muted)
+        val value = if (moving()) f(l100.v, 1) else if (has("10")) f(lph.v, 2) else "--"
+        val w = text(c, value, 100f, 126f, 34f, if (has("10")) Pal.ink else Pal.dim, bold)
+        text(c, if (moving()) "L/100 km" else "L/saat", 106f + w, 126f, 12f, Pal.muted)
+        if (moving()) text(c, "${f(lph.v, 2)} L/saat", 100f, 147f, 11.5f, Pal.muted)
+        text(c, fit(g.short, 15f, 228f, bold), 100f, 180f, 15f, col, bold)
+        var y = 204f
+        for (a in health.fuel.advice(g)) {
+            for (l in wrap(a, 11.5f, 228f)) { text(c, l, 100f, y, 11.5f, Pal.ink, reg); y += 15f }
+            y += 4f
+        }
+        if (g.causes.isNotEmpty()) {
+            y += 6f
+            text(c, "Nəzərə alın (təbii artıra bilər):", 100f, y, 10.5f, Pal.amber, bold); y += 16f
+            for (a in g.causes) {
+                for (l in wrap(a, 10.5f, 228f)) { text(c, l, 100f, y, 10.5f, soft, reg); y += 13.5f }
+                y += 2f
+            }
+        }
+
+        card(c, 354f, 62f, 832f, 378f)
+        for ((i, s) in health.fuel.groups.withIndex()) {
+            val x = 366f + i * 154f
+            val on = s.group == g.group
+            rr(c, x, 74f, x + 146f, 100f, 8f, if (on) withAlpha(Pal.green, 0.18f) else android.graphics.Color.rgb(28, 32, 38))
+            text(c, "${s.group.title} · ${s.trips.size}", x + 73f, 91f, 12f, if (on) Pal.green else if (s.level >= 1) levelCol(s.level) else soft, bold, Paint.Align.CENTER)
+        }
+        fun l(x: Double?) = x?.let { String.format(Locale.US, "%.1f L", it) } ?: "--"
+        val cells = listOf(
+            "Normal (ilk 10)" to l(g.baseline),
+            "Son 5 gediş" to l(g.recent),
+            "Fərq" to (g.change?.let { String.format(Locale.US, "%+.0f%%", it) } ?: "--"),
+        )
+        for ((i, e) in cells.withIndex()) {
+            val x = 372f + i * 152f
+            text(c, e.first, x, 122f, 10.5f, Pal.muted)
+            text(c, e.second, x, 142f, 15f, if (i == 2 && g.level >= 0) col else Pal.ink, bold)
+        }
+        text(c, "Orta sürət: ${g.group.range} · L/100 km", 372f, 162f, 10.5f, Pal.dim)
+        val shown = g.trips.takeLast(20)
+        if (shown.isEmpty()) {
+            text(c, "Bu qrupda hələ uyğun gediş yoxdur", 593f, 250f, 13f, Pal.dim, med, Paint.Align.CENTER)
+            return
+        }
+        val vals = shown.map { it.liters / it.km * 100 }
+        val base = g.baseline
+        val lo = max(0.0, min(vals.min(), base ?: vals.min()) - 1)
+        val hi = max(vals.max(), (base ?: vals.max()) * 1.2) + 1
+        fun yOf(v: Double) = (332 - (v - lo) / (hi - lo) * 152).toFloat()
+        fun xOf(i: Int) = if (shown.size == 1) 610f else 412f + 400f * i / (shown.size - 1)
+        text(c, f(hi.toFloat(), 1), 402f, 184f, 10f, Pal.dim, mono, Paint.Align.RIGHT)
+        text(c, f(lo.toFloat(), 1), 402f, 335f, 10f, Pal.dim, mono, Paint.Align.RIGHT)
+        p.style = Paint.Style.FILL
+        if (base != null) {
+            for ((k0, lc) in listOf(1.0 to Pal.muted, 1.1 to Pal.amber, 1.2 to Pal.red)) {
+                p.color = lc; c.drawRect(412f, yOf(base * k0), 812f, yOf(base * k0) + 1f, p)
+            }
+            text(c, "boz: normal · sarı: +10% · qırmızı: +20%", 812f, 362f, 10f, Pal.dim, reg, Paint.Align.RIGHT)
+        }
+        p.style = Paint.Style.STROKE; p.strokeWidth = 2f; p.color = Pal.blue
+        for (i in 1 until shown.size) c.drawLine(xOf(i - 1), yOf(vals[i - 1]), xOf(i), yOf(vals[i]), p)
+        p.style = Paint.Style.FILL
+        for (i in shown.indices) c.drawCircle(xOf(i), yOf(vals[i]), 3.5f, p)
     }
 
     // ================= 2. Sensorlar =================
@@ -895,6 +993,9 @@ class DashView(
             }
         }
         else if (screen == 0 && genCard.contains(x, y)) { screen = 4; host.loadHealth() }
+        else if (screen == 0 && fuelCardR.contains(x, y)) { screen = 5; fuelSel = null; host.loadHealth() }
+        else if (screen == 5 && x in 76f..138f && y in 12f..52f) screen = 0
+        else if (screen == 5 && y in 68f..106f && x >= 366f) fuelSel = FuelGroup.values()[((x - 366f) / 154f).toInt().coerceIn(0, 2)]
         else if (screen == 4 && x in 76f..138f && y in 12f..52f) screen = 0
         else if (screen == 4 && calBtn.contains(x, y)) host.calibrate()
         else if (screen == 0 && tripBtn.contains(x, y)) { if (host.recorder.trip == null) host.startTrip() else screen = 3 }

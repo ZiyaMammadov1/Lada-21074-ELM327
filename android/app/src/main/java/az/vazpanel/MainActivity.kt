@@ -79,6 +79,7 @@ class MainActivity : Activity(), TripHost {
                     } else recorder.close(t, t.lastT.toLong())
                 }
                 dash.trips.list = all.filter { it.done }
+                loadHealth()
                 dash.invalidate()
                 then()
             }
@@ -106,6 +107,7 @@ class MainActivity : Activity(), TripHost {
         val t = recorder.finish(System.currentTimeMillis()) ?: return
         trackingOff()
         dash.trips.list = listOf(t) + dash.trips.list.filter { it.id != t.id }
+        loadHealth()
         if (show) { dash.screen = 3; dash.trips.open(t) }
         dash.notice(if (t.score > 0) "Trip saxlanıldı · sürüş xalı ${t.score}/10" else "Trip saxlanıldı · xal üçün yol çox qısadır", Pal.green)
         // icazesiz trip-ler tetbiqle birlikde silinir, ona gore bir defe ozumuz soruşuruq
@@ -124,6 +126,7 @@ class MainActivity : Activity(), TripHost {
         AlertDialog.Builder(this).setTitle("Trip silinsin?").setMessage("${t.name}\n\nBunu geri qaytarmaq olmur.")
             .setPositiveButton("Sil") { _, _ ->
                 store.run { store.delete(t.id) }
+                loadHealth()
                 dash.trips.list = dash.trips.list.filter { it.id != t.id }
                 dash.trips.close(); dash.invalidate()
             }
@@ -165,7 +168,7 @@ class MainActivity : Activity(), TripHost {
     @Suppress("OVERRIDE_DEPRECATION", "DEPRECATION")
     override fun onBackPressed() {
         when {
-            dash.screen == 4 -> { dash.screen = 0; dash.invalidate() }
+            dash.screen >= 4 -> { dash.screen = 0; dash.invalidate() }
             dash.screen == 3 && dash.trips.detail != null -> { dash.trips.close(); dash.invalidate() }
             recorder.trip != null -> moveTaskToBack(true)   // trip yazilir: tetbiq baglanmir
             else -> super.onBackPressed()
@@ -228,7 +231,7 @@ class MainActivity : Activity(), TripHost {
     }
 
     override fun onPause() {
-        prefs.edit().putInt("screen", if (dash.screen == 4) 0 else dash.screen).apply()
+        prefs.edit().putInt("screen", if (dash.screen >= 4) 0 else dash.screen).apply()
         super.onPause()
     }
 
@@ -269,8 +272,8 @@ class MainActivity : Activity(), TripHost {
     // ---------- Generator sagligi ----------
     private fun offset() = prefs.getFloat("vOff", 0f).toDouble()
 
-    private fun healthInfo(h: VoltHistory) = HealthInfo(h, offset(),
-        if (prefs.contains("restV")) prefs.getFloat("restV", 0f).toDouble() else null, prefs.getLong("restAt", 0))
+    private fun healthInfo(h: VoltHistory, fuel: FuelHistory = dash.health.fuel) = HealthInfo(h, offset(),
+        if (prefs.contains("restV")) prefs.getFloat("restV", 0f).toDouble() else null, prefs.getLong("restAt", 0), fuel)
 
     /** Bitmis gedislerin tipik gerginliyi bir defe hesablanib yekuna yazilir (vMed: -1 = melumat azdir). */
     override fun loadHealth() {
@@ -278,7 +281,9 @@ class MainActivity : Activity(), TripHost {
         val off = offset()
         store.run {
             val rows = ArrayList<VoltTrip>()
+            val fuel = ArrayList<FuelTrip>()
             for (t in store.list().filter { it.done && it.demo == demo }.sortedBy { it.start }) {
+                fuelTrip(t)?.let { fuel += it }
                 if ("vMed" !in t.n) {
                     t.n["vMed"] = tripVolt(store.load(t.id), t.start.toLong()) ?: -1.0
                     store.summary(t)
@@ -286,7 +291,7 @@ class MainActivity : Activity(), TripHost {
                 val m = t.n.getValue("vMed")
                 if (m > 0) rows += VoltTrip(t.start.toLong(), if (demo) m else m - (t.n["vOff"] ?: 0.0) + off)
             }
-            runOnUiThread { dash.health = healthInfo(VoltHistory(rows)); dash.invalidate() }
+            runOnUiThread { dash.health = healthInfo(VoltHistory(rows), FuelHistory(fuel)); dash.invalidate() }
         }
     }
 
@@ -369,6 +374,7 @@ class MainActivity : Activity(), TripHost {
         if (recorder.trip != null && recorder.trip?.demo != (src is DemoSource)) finishTrip(false)
         source?.stopSource()
         source = src
+        loadHealth()   // demo ve real gedisler ayri hesablanir
         src.start()
     }
 

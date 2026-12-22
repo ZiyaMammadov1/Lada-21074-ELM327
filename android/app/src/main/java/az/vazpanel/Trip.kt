@@ -307,7 +307,11 @@ class TripRecorder(private val sink: Sink) {
             mafAt = s.mafAt; lh = l
         }
         t.maxRpm = max(t.maxRpm, rpm)
-        if (tmp != null) t.maxTemp = max(t.maxTemp, tmp)
+        if (tmp != null) {
+            t.maxTemp = max(t.maxTemp, tmp)
+            // gedisin evvelinde muherrik soyuq idimi
+            if ("tmp0" !in t.n && now - t.start < 120_000) t.n["tmp0"] = tmp
+        }
         warnings(s, tmp, rpm, now)
 
         if (now - sampleAt >= 2000) writeSample(now)

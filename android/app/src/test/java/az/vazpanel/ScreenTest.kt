@@ -135,6 +135,22 @@ class ScreenTest {
         assertEquals(0, v.screen)
     }
 
+    @Test fun fuelPageOpensFromSummaryCard() {
+        val v = view()
+        v.update(snap(now, 5)); v.conOpen = false; v.screen = 0
+        tap(v, 740f, 280f)
+        assertEquals(5, v.screen)
+        check("yanacaq bos", v)
+        fun t(i: Int, g: FuelGroup, x: Double, idle: Double) = FuelTrip(i.toLong(), 10.0, x / 10, idle, i >= 10, g)
+        v.health = HealthInfo(fuel = FuelHistory((0..19).map { t(it, FuelGroup.CITY, if (it < 10) 10.4 else 13.1, if (it < 10) 0.1 else 0.45) } +
+            (0..12).map { t(it, FuelGroup.ROAD, 7.2, 0.0) }))
+        check("yanacaq seher", v)
+        tap(v, 760f, 87f)
+        check("yanacaq trassa", v)
+        v.screen = 0
+        check("panel xulase", v)
+    }
+
     @Test fun consoleOpensOnEveryPage() {
         val v = view()
         v.update(snap(now, 5)); v.update(snap(now, 5, false))
