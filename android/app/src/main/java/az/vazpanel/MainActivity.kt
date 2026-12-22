@@ -99,6 +99,11 @@ class MainActivity : Activity(), TripHost {
         dash.trips.list = listOf(t) + dash.trips.list.filter { it.id != t.id }
         if (show) { dash.screen = 3; dash.trips.open(t) }
         dash.notice(if (t.score > 0) "Trip saxlanıldı · sürüş xalı ${t.score}/10" else "Trip saxlanıldı · xal üçün yol çox qısadır", Pal.green)
+        // icazesiz trip-ler tetbiqle birlikde silinir, ona gore bir defe ozumuz soruşuruq
+        if (show && !publicStorage() && !prefs.getBoolean("askedStorage", false)) {
+            prefs.edit().putBoolean("askedStorage", true).apply()
+            askStorage()
+        }
     }
 
     override fun loadTrip(id: String, done: (TripLog) -> Unit) = store.run {

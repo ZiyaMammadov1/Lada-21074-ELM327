@@ -23,6 +23,9 @@ jobs:
         run: |
           set -o pipefail
           gradle testDebugUnitTest assembleDebug --no-daemon 2>&1 | tee build.log
+      - name: Test sayi
+        working-directory: android
+        run: echo "::notice::$(grep -rhoE "<testsuite [^>]*" app/build/test-results/testDebugUnitTest | sed -E "s/.*name=\"([^\"]*)\" tests=\"([0-9]*)\" skipped=\"([0-9]*)\" failures=\"([0-9]*)\".*/\1 \2 test, \4 xeta/" | paste -sd ";")"
       - name: Xetalari goster
         if: failure()
         working-directory: android

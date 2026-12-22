@@ -52,6 +52,8 @@ class ScreenTest {
         v.draw(c)
         v.probe = null
         assertTrue("$name bosdur", texts.size > 5)
+        // srift olculeri heqiqi olmalidir, yoxsa ust-uste dusme yoxlamasi hec ne tutmaz
+        assertTrue("srift olculmur", texts.first { it.first == "Diaqnoz" }.second.width() in 30f..60f)
         val bad = ArrayList<String>()
         for ((s, r) in texts) if (r.left < 0 || r.right > 844 || r.top < 0 || r.bottom > 390) bad += "kenar '$s' $r"
         for (i in texts.indices) for (j in 0 until i) {
