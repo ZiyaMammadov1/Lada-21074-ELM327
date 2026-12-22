@@ -11,8 +11,8 @@ android {
         applicationId = "az.vazpanel"
         minSdk = 24
         targetSdk = 34
-        versionCode = 11
-        versionName = "0.11"
+        versionCode = 12
+        versionName = "0.12"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

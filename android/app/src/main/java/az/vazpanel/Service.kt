@@ -157,7 +157,7 @@ class KmCounter {
             if (at > 0 && dt in 1..8000) km += v * dt / 3.6e6
             at = s.spdAt
         }
-        if (trip != null && !trip.demo) {
+        if (trip != null && !trip.demo && !trip.taxi) {
             if (trip.id == gapId && trip.gapKm > gap) km += trip.gapKm - gap
             gapId = trip.id; gap = trip.gapKm
         }

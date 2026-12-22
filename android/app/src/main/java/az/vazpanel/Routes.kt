@@ -9,7 +9,7 @@ private fun d(a: Pt, b: Pt) = distKm(a.lat, a.lon, b.lat, b.lon)
 
 /** approx: benzinin bir hissesi texmindir (elaqe kesilib). */
 class RouteTrip(val id: String, val start: Long, val dur: Double, val km: Double, val liters: Double, val idle: Double,
-    val approx: Boolean, val path: List<Pt>)
+    val approx: Boolean, val path: List<Pt>, val taxi: Boolean = false)
 
 /** null = GPS izi yoxdur ve ya gedis cox qisadir. */
 fun routeTrip(t: Trip, log: TripLog): RouteTrip? {
@@ -22,7 +22,7 @@ fun routeTrip(t: Trip, log: TripLog): RouteTrip? {
     // elaqe olmayan hissenin benzini gedisin orta serfiyyatindan texmin edilir
     val gap = t.gapKm > 0.05 && t.km > 0.5
     return RouteTrip(t.id, t.start.toLong(), t.end - t.start, t.totalKm, if (gap) t.liters * t.totalKm / t.km else t.liters,
-        t.idleMs, gap, path)
+        t.idleMs, gap, path, t.taxi)
 }
 
 private fun covers(a: List<Pt>, b: List<Pt>) = a.count { p -> b.any { d(p, it) <= 0.2 } }.toDouble() / a.size
@@ -33,7 +33,8 @@ fun placeKey(p: Pt) = "p:${p.lat},${p.lon}"
 class Place(val at: Pt, val name: String, val key: String)
 class Variant(val name: String, val key: String, val trips: List<RouteTrip>) {
     val dur = trips.map { it.dur }.average()
-    val liters = trips.map { it.liters }.average()
+    /** null = bu yolda oz masinla gedis yoxdur. */
+    val liters: Double? = trips.filter { !it.taxi }.let { own -> if (own.isEmpty()) null else own.map { it.liters }.average() }
     val km = trips.map { it.km }.average()
     val idle = trips.map { it.idle }.average()
     val approx = trips.any { it.approx }

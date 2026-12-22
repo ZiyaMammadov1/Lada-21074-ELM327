@@ -543,7 +543,8 @@ class DashView(
         rr(c, tripBtn.left, tripBtn.top, tripBtn.right, tripBtn.bottom, 9f, withAlpha(tcol, 0.13f))
         val tl = if (tr == null) "Trip başlat" else {
             val sec = ((now - tr.start) / 1000).toLong()
-            String.format(Locale.US, "Trip · %.1f km · %d:%02d:%02d · %.2f L", rec.kmNow(now), sec / 3600, sec % 3600 / 60, sec % 60, tr.liters) +
+            (if (tr.taxi) String.format(Locale.US, "Taksi · %.1f km · %d:%02d:%02d", rec.kmNow(now), sec / 3600, sec % 3600 / 60, sec % 60)
+            else String.format(Locale.US, "Trip · %.1f km · %d:%02d:%02d · %.2f L", rec.kmNow(now), sec / 3600, sec % 3600 / 60, sec % 60, tr.liters)) +
                 (if (rec.linked) "" else " · bağlantı yoxdur")
         }
         text(c, fit(tl, 12.5f, 320f, bold), tripBtn.centerX(), tripBtn.centerY() + 4.5f, 12.5f, tcol, bold, Paint.Align.CENTER)

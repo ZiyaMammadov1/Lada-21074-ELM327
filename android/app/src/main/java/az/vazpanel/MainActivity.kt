@@ -87,6 +87,7 @@ class MainActivity : Activity(), TripHost {
         if (!autoTrip() || !bookReady || demoMode) return
         val now = System.currentTimeMillis()
         val t = recorder.trip
+        if (t?.taxi == true) return
         val a = auto.feed(running, moving || now - gpsMoveAt < 5_000, t != null, t?.totalKm ?: 0.0, now) ?: return
         if (a.start) {
             recorder.start(now, dash.snap)
@@ -159,13 +160,20 @@ class MainActivity : Activity(), TripHost {
 
     override fun startTrip() {
         if (recorder.trip != null) return
-        recorder.start(System.currentTimeMillis(), dash.snap)
+        AlertDialog.Builder(this).setTitle("Necə gedirsiniz?")
+            .setItems(arrayOf("Öz maşınım", "Taksi (yalnız marşrut yazılır)")) { _, i -> beginTrip(i == 1) }
+            .show()
+    }
+
+    private fun beginTrip(taxi: Boolean) {
+        if (recorder.trip != null) return
+        if (taxi) recorder.startTaxi(System.currentTimeMillis()) else recorder.start(System.currentTimeMillis(), dash.snap)
         trackingOn()
         val need = mutableListOf<String>()
         if (!recorder.trip!!.demo && !hasGps()) need += listOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
         if (Build.VERSION.SDK_INT >= 33) need += Manifest.permission.POST_NOTIFICATIONS
         if (need.isNotEmpty()) requestPermissions(need.toTypedArray(), 2)
-        dash.notice("Trip başladı", Pal.green)
+        dash.notice(if (taxi) "Taksi gedişi başladı" else "Trip başladı", Pal.green)
     }
 
     override fun stopTrip() {
@@ -180,7 +188,7 @@ class MainActivity : Activity(), TripHost {
         dash.trips.list = listOf(t) + dash.trips.list.filter { it.id != t.id }
         loadHealth()
         if (show) { dash.screen = 3; dash.trips.open(t) }
-        dash.notice(if (t.score > 0) "Trip saxlanıldı · sürüş xalı ${t.score}/10" else "Trip saxlanıldı · xal üçün yol çox qısadır", Pal.green)
+        dash.notice(if (t.taxi) "Taksi gedişi marşrutlara yazıldı" else if (t.score > 0) "Trip saxlanıldı · sürüş xalı ${t.score}/10" else "Trip saxlanıldı · xal üçün yol çox qısadır", Pal.green)
         // icazesiz trip-ler tetbiqle birlikde silinir, ona gore bir defe ozumuz soruşuruq
         if (show && !publicStorage() && !prefs.getBoolean("askedStorage", false)) {
             prefs.edit().putBoolean("askedStorage", true).apply()
@@ -327,7 +335,7 @@ class MainActivity : Activity(), TripHost {
         // demo deyerlerine real kalibrleme tetbiq olunmur
         val s = if (raw.demo) raw else raw.copy(volt = shiftVolt(raw.volt, offset()))
         recorder.voltOff = if (s.demo) 0.0 else offset()
-        s.fix?.let { recorder.onFix(it, now) }
+        s.fix?.let { if (recorder.trip?.taxi != true) recorder.onFix(it, now) }
         recorder.onSnap(s, now)
         val engine = if (s.ecu == Link.OK) s.values["0C"]?.let { it > 400 } else null
         autoCheck(engine, s.ecu == Link.OK && (s.values["0D"] ?: 0.0) > 5)
@@ -367,7 +375,7 @@ class MainActivity : Activity(), TripHost {
             val fuel = ArrayList<FuelTrip>()
             val mix = ArrayList<MixTrip>()
             val idle = ArrayList<IdleTrip>()
-            for (t in store.list().filter { it.done && it.demo == demo }.sortedBy { it.start }) {
+            for (t in store.list().filter { it.done && it.demo == demo && !it.taxi }.sortedBy { it.start }) {
                 fuelTrip(t)?.let { fuel += it }
                 if ("vMed" !in t.n || "mix" !in t.n || "idle" !in t.n) {
                     val log = store.load(t.id)
@@ -563,7 +571,7 @@ class MainActivity : Activity(), TripHost {
 
     private fun start(src: Source) {
         // demo ile real melumat bir trip-de qarismir
-        if (recorder.trip != null && recorder.trip?.demo != (src is DemoSource)) finishTrip(false)
+        if (recorder.trip != null && recorder.trip?.taxi != true && recorder.trip?.demo != (src is DemoSource)) finishTrip(false)
         source?.stopSource()
         source = src
         loadHealth()   // demo ve real gedisler ayri hesablanir

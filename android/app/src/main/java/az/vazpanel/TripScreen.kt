@@ -80,7 +80,7 @@ class TripScreen(private val d: DashView, private val host: TripHost) {
     private fun scoreCol(s: Double) = when { s <= 0 -> Pal.dim; s >= 8 -> Pal.green; s >= 6 -> Pal.yellow; s >= 4 -> Pal.orange; else -> Pal.red }
 
     fun open(t: Trip) {
-        detail = t; log = null; tab = 0; evScroll = 0f; score = scoreTrip(t)
+        detail = t; log = null; tab = 0; evScroll = 0f; score = if (t.taxi) Score(null, emptyList()) else scoreTrip(t)
         host.loadTrip(t.id) { l -> if (detail === t) { log = l; prepare(t, l); d.invalidate() } }
         d.invalidate()
     }
@@ -133,12 +133,12 @@ class TripScreen(private val d: DashView, private val host: TripHost) {
         } else {
             val link = r.linked
             p.style = Paint.Style.FILL; p.color = if (link) Pal.green else Pal.amber; c.drawCircle(104f, 85f, 4f, p)
-            d.text(c, d.fit((if (link) "Trip yazılır" else "Bağlantı gözlənilir") + (if (t.demo) " · demo" else ""), 12.5f, 214f, d.bold),
+            d.text(c, d.fit((if (link) (if (t.taxi) "Taksi yazılır" else "Trip yazılır") else "Bağlantı gözlənilir") + (if (t.demo) " · demo" else ""), 12.5f, 214f, d.bold),
                 114f, 89.5f, 12.5f, if (link) Pal.green else Pal.amber, d.bold)
             val w = d.text(c, n1(r.kmNow(now)), 100f, 130f, 34f, Pal.ink, d.bold)
             d.text(c, "km", 106f + w, 130f, 13f, Pal.muted)
             val cells = listOf(
-                "Vaxt" to clock(now - t.start), "Yanacaq" to "${n2(t.liters)} L",
+                "Vaxt" to clock(now - t.start), "Yanacaq" to if (t.taxi) "--" else "${n2(t.liters)} L",
                 "Orta sərfiyyat" to (t.avg?.let { "${n1(it)} L/100" } ?: "--"), "Maks sürət" to "${t.maxSpd.toInt()} km/s",
                 "İstiqamət" to (r.brg?.let { dirName(it) } ?: "--"), "Kəsilmə" to "${t.lostN.toInt()} dəfə",
             )
@@ -212,7 +212,7 @@ class TripScreen(private val d: DashView, private val host: TripHost) {
             d.text(c, if (t.score > 0) n1(t.score) else "--", 389f, y + 30f, 13f, sc, d.bold, Paint.Align.CENTER)
             d.text(c, d.fit(t.name + (if (t.demo) " (demo)" else ""), 12.5f, 390f, d.bold), 417f, y + 22f, 12.5f, Pal.ink, d.bold)
             val lost = if (t.lostN > 0) " · ${t.lostN.toInt()} kəsilmə" else ""
-            val sub = "${n1(t.totalKm)} km · ${durLabel(t.end - t.start)} · ${t.avg?.let { "${n1(it)} L/100" } ?: "${n2(t.liters)} L"}$lost"
+            val sub = "${n1(t.totalKm)} km · ${durLabel(t.end - t.start)} · ${t.avg?.let { "${n1(it)} L/100" } ?: if (t.taxi) "taksi" else "${n2(t.liters)} L"}$lost"
             d.text(c, d.fit(sub, 11f, 390f), 417f, y + 38f, 11f, Pal.muted)
             hit(364f, max(top, y), 822f, min(bot, y + h)) { open(t) }
         }
@@ -286,7 +286,7 @@ class TripScreen(private val d: DashView, private val host: TripHost) {
     private fun drawDetail(c: Canvas, t: Trip) {
         hit(76f, 12f, 138f, 50f) { close() }
         val tiles = listOf(
-            "Məsafə" to "${n1(t.totalKm)} km", "Müddət" to durLabel(t.end - t.start), "Yanacaq" to "${n2(t.liters)} L",
+            "Məsafə" to "${n1(t.totalKm)} km", "Müddət" to durLabel(t.end - t.start), "Yanacaq" to if (t.taxi) "--" else "${n2(t.liters)} L",
             "Orta sərfiyyat" to (t.avg?.let { "${n1(it)} L/100" } ?: "--"), "Maks sürət" to "${t.maxSpd.toInt()} km/s",
             "Sürüş xalı" to (if (t.score > 0) "${n1(t.score)} / 10" else "--"),
         )

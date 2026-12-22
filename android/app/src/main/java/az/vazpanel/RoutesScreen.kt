@@ -78,14 +78,14 @@ class RoutesScreen(private val d: DashView, private val host: TripHost) {
         val xs = floatArrayOf(100f, 300f, 390f, 490f, 590f, 700f)
         for ((i, s) in listOf("Yol", "Gediş", "Orta vaxt", "Benzin", "Məsafə", "Dayanma").withIndex()) d.text(c, s, xs[i], 120f, 11f, Pal.muted)
         val v = dir.variants
-        val fast = v.minOf { it.dur }; val cheap = v.minOf { it.liters }
+        val fast = v.minOf { it.dur }; val cheap = v.mapNotNull { it.liters }.minOrNull()
         rows(c, v.size, 128f, 356f, 38f) { i, y ->
             val x = v[i]
             d.rr(c, 92f, y + 2f, 824f, y + 36f, 8f, gray)
-            val cells = listOf(x.name + "  ›", "${x.trips.size}", min(x.dur), lit(x.liters, x.approx),
+            val cells = listOf(x.name + "  ›", "${x.trips.size}", min(x.dur), x.liters?.let { lit(it, x.approx) } ?: "--",
                 String.format(Locale.US, "%.1f km", x.km), min(x.idle))
             for ((j, s) in cells.withIndex()) {
-                val best = v.size > 1 && ((j == 2 && x.dur == fast) || (j == 3 && x.liters == cheap))
+                val best = v.size > 1 && ((j == 2 && x.dur == fast) || (j == 3 && cheap != null && x.liters == cheap))
                 d.text(c, d.fit(s, 13f, if (j == 0) 190f else 84f, d.bold), xs[j], y + 24f, 13f, if (best) Pal.green else Pal.ink, d.bold)
             }
             hit(92f, y, 824f, y + 38f) { host.rename(listOf(Triple("Yolun adı", x.key, x.name))) }
@@ -115,7 +115,7 @@ class RoutesScreen(private val d: DashView, private val host: TripHost) {
             d.text(c, d.fit(book.label(t), 12f, 322f), xs[1], y + 20f, 12f, d.soft)
             d.text(c, min(t.dur), xs[2], y + 20f, 12f, Pal.ink, d.bold)
             d.text(c, min(t.idle), xs[3], y + 20f, 12f, d.soft)
-            d.text(c, lit(t.liters, t.approx), xs[4], y + 20f, 12f, Pal.ink, d.bold)
+            d.text(c, if (t.taxi) "Taksi" else lit(t.liters, t.approx), xs[4], y + 20f, 12f, Pal.ink, d.bold)
         }
     }
 
