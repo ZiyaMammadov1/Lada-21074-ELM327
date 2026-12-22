@@ -378,6 +378,15 @@ class Icons {
         c.drawPath(path, stroke(col, 2f))
     }
 
+    /** Servis: acar. */
+    fun navService(c: Canvas, cx: Float, cy: Float, size: Float, col: Int) = box(c, cx, cy, size) {
+        path.reset(); path.moveTo(-8f, 8f); path.lineTo(1f, -1f)
+        c.drawPath(path, stroke(col, 3.4f))
+        path.reset(); path.moveTo(8f, -5f); path.lineTo(5f, -2f); path.lineTo(2f, -5f); path.lineTo(5f, -8f)
+        path.quadTo(-1f, -10f, -1f, -4f); path.quadTo(0f, 2f, 7f, 0f); path.quadTo(10f, -2f, 8f, -5f)
+        c.drawPath(path, stroke(col, 2f))
+    }
+
     companion object {
         fun pulse(t: Float, period: Float) = 0.5f + 0.5f * sin(t / period * 2f * PI.toFloat())
         fun blink(t: Float, period: Float) = abs(sin(t / period * PI.toFloat()))

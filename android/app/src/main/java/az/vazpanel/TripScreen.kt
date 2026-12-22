@@ -27,6 +27,10 @@ interface TripHost {
     fun askStorage()
     fun loadHealth()
     fun calibrate()
+    val book: ServiceBook
+    fun odoDialog()
+    fun serviceDone(id: String)
+    fun serviceEdit(id: String?)
 }
 
 /** 4-cu sehife: cari trip, tarixce (filtrle) ve secilmis trip-in detallari. Olculer DashView ile eynidir (844x390). */

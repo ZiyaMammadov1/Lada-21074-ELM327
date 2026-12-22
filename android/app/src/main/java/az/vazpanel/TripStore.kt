@@ -40,12 +40,33 @@ class TripStore(@Volatile var dir: File, private val onError: (String) -> Unit) 
 
     fun load(id: String): TripLog = if (log(id).exists()) log(id).useLines { parseLog(it) } else TripLog(emptyList(), emptyList())
 
+    private fun bookFile() = File(dir, "service.json")
+
+    /** Yalniz run{} icinden. Oxunmayan fayl ustunden yazilmasin deye kenara qoyulur. */
+    fun loadBook(): ServiceBook {
+        val f = bookFile()
+        if (!f.exists()) return ServiceBook()
+        return try { ServiceBook.fromJson(f.readText()) } catch (_: Exception) {
+            f.copyTo(File(dir, "service.bad"), overwrite = true); ServiceBook()
+        }
+    }
+
+    fun saveBook(b: ServiceBook) {
+        val js = b.toJson()
+        run {
+            dir.mkdirs()
+            val tmp = File(dir, "service.tmp")
+            tmp.writeText(js)
+            if (!tmp.renameTo(bookFile())) { bookFile().writeText(js); tmp.delete() }
+        }
+    }
+
     fun delete(id: String) { log(id).delete(); sum(id).delete() }
 
     /** Kohne qovluqdaki trip-leri cari qovluga kocurur; menbe yalniz kocurme alinandan sonra silinir. */
     fun moveFrom(old: File) {
         if (old == dir) return
-        val files = old.listFiles { f -> f.name.startsWith("trip_") } ?: return
+        val files = old.listFiles { f -> f.name.startsWith("trip_") || f.name == "service.json" } ?: return
         dir.mkdirs()
         for (f in files) {
             val to = File(dir, f.name)

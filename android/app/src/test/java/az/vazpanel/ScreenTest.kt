@@ -33,6 +33,10 @@ class ScreenTest {
         override fun askStorage() {}
         override fun loadHealth() {}
         override fun calibrate() {}
+        override val book = ServiceBook()
+        override fun odoDialog() {}
+        override fun serviceDone(id: String) {}
+        override fun serviceEdit(id: String?) {}
     }
     private val now = System.currentTimeMillis()
 
@@ -177,6 +181,22 @@ class ScreenTest {
         tap(v, 100f, 32f)
         assertEquals(0, v.screen)
         check("panel xeberdarliqla", v)
+    }
+
+    @Test fun servicePageFromMenu() {
+        val v = view()
+        v.update(snap(now, 5)); v.conOpen = false
+        tap(v, 36f, 300f)
+        v.draw(Canvas(Bitmap.createBitmap(1688, 780, Bitmap.Config.ARGB_8888)))
+        tap(v, 36f, 300f)
+        assertEquals(8, v.screen)
+        check("servis bos", v)
+        host.book.addOdo(123_000.0, now - 20 * 86_400_000L); host.book.counted = 40.0; host.book.addOdo(123_600.0, now)
+        host.book.markDone("oil", 118_000.0, now); host.book.markDone("oilf", 119_000.0, now); host.book.markDone("airf", 120_000.0, now)
+        host.book.items += ServiceItem("x", "Qazpaylayıcı mexanizmin zəncirinin dartılması", 10_000.0)
+        check("servis dolu", v)
+        tap(v, 214f, 342f)
+        check("servis tarixce", v)
     }
 
     @Test fun consoleOpensOnEveryPage() {

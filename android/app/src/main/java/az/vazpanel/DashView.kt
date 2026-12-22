@@ -32,7 +32,8 @@ class Smooth {
  * 4 Generator (menyuda yoxdur, Paneldeki gerginlik kartindan acilir),
  * 5 Yanacaq serfiyyati (Paneldeki serfiyyat kartindan acilir),
  * 6 Yanacaq qarisigi (Sensorlar sehifesindeki birlesmis kartdan acilir),
- * 7 Bos gedis (Paneldeki dovr sayi gostericisinden acilir).
+ * 7 Bos gedis (Paneldeki dovr sayi gostericisinden acilir),
+ * 8 Servis (menyuda).
  */
 class DashView(
     ctx: Context,
@@ -46,6 +47,7 @@ class DashView(
     var screen = 0
 
     internal val trips = TripScreen(this, host)
+    private val service = ServiceScreen(this, host)
     internal var snap = Snap()
         private set
     private var lastSnapAt = 0L
@@ -238,6 +240,7 @@ class DashView(
             5 -> drawFuel(c)
             6 -> drawMix(c)
             7 -> drawIdle(c)
+            8 -> service.draw(c)
             else -> trips.draw(c)
         }
         drawConsole(c)
@@ -293,15 +296,15 @@ class DashView(
 
     private fun tile(c: Canvas, x: Float, y: Float, size: Float, col: Int) = rr(c, x, y, x + size, y + size, size * 0.24f, withAlpha(col, 0.13f))
 
-    private fun bar(c: Canvas, x: Float, y: Float, w: Float, fr: Float, col: Int) {
+    internal fun bar(c: Canvas, x: Float, y: Float, w: Float, fr: Float, col: Int) {
         rr(c, x, y, x + w, y + 4f, 2f, Pal.track)
         val f = fr.coerceIn(0f, 1f)
         if (f > 0.005f) rr(c, x, y, x + max(4f, w * f), y + 4f, 2f, col)
     }
 
     // ---------- menyu ----------
-    private val navY = floatArrayOf(14f, 80f, 146f, 212f)
-    private val navLabel = arrayOf("Panel", "Sensor", "Diaqnoz", "Trip")
+    private val navY = floatArrayOf(14f, 80f, 146f, 212f, 278f)
+    private val navLabel = arrayOf("Panel", "Sensor", "Diaqnoz", "Trip", "Servis")
 
     private fun drawRail(c: Canvas) {
         p.style = Paint.Style.FILL; p.color = Pal.rail
@@ -309,14 +312,15 @@ class DashView(
         p.color = Pal.line; c.drawRect(72f, -oy / k - 2f, 73f, H + oy / k + 2f, p)
         for (i in navY.indices) {
             val y = navY[i]
-            val on = i == (if (screen == 6) 1 else if (screen >= 4) 0 else screen)
+            val on = i == (if (screen == 8) 4 else if (screen == 6) 1 else if (screen >= 4) 0 else screen)
             if (on) rr(c, 8f, y, 64f, y + 58f, 13f, withAlpha(Pal.green, 0.13f))
             val col = if (on) Pal.green else Pal.muted
             when (i) {
                 0 -> ic.navGauge(c, 36f, y + 22f, 20f, col)
                 1 -> ic.navPulse(c, 36f, y + 22f, 20f, col)
                 2 -> ic.navEngine(c, 36f, y + 22f, 20f, col)
-                else -> ic.navTrip(c, 36f, y + 22f, 20f, col)
+                3 -> ic.navTrip(c, 36f, y + 22f, 20f, col)
+                else -> ic.navService(c, 36f, y + 22f, 20f, col)
             }
             text(c, navLabel[i], 36f, y + 46f, 10.5f, col, bold, Paint.Align.CENTER)
         }
@@ -354,6 +358,10 @@ class DashView(
                 text(c, "Hava · alovlanma · lyambda · yanacaq korreksiyası", titleEnd + 14f, 39f, 11.5f, Pal.muted, med)
             }
             3 -> trips.title(c)
+            8 -> {
+                val e = 88f + text(c, "Servis", 88f, 40f, 22f, Pal.ink, bold)
+                text(c, "Yağ, filtr və şam xatırlatmaları", e + 14f, 39f, 11.5f, Pal.muted, med)
+            }
             4 -> {
                 text(c, "‹ Geri", 88f, 38f, 13f, Pal.green, bold)
                 text(c, "Generator və akkumulyator", 142f, 38f, 15f, Pal.ink, bold)
@@ -377,7 +385,7 @@ class DashView(
             }
         }
         // sag terefde duyme
-        val label = if (screen == 2) "Xətaları sil" else if (screen == 3 && trips.detail != null) "Trip-i sil" else "Adapter"
+        val label = if (screen == 2) "Xətaları sil" else if (screen == 3 && trips.detail != null) "Trip-i sil" else if (screen == 8) "Odometr yaz" else "Adapter"
         val bw = textW(label, 13f, bold) + 30f
         btn.set(832f - bw, 16f, 832f, 48f)
         rr(c, btn.left, btn.top, btn.right, btn.bottom, 10f, android.graphics.Color.rgb(28, 32, 38))
@@ -1109,6 +1117,7 @@ class DashView(
 
     // ================= toxunma =================
     private var toTrips = false
+    private var toService = false
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
         val x = (e.x - ox) / k; val y = (e.y - oy) / k
@@ -1116,7 +1125,14 @@ class DashView(
         val onBtn = x >= btn.left - 6f && x <= btn.right + 6f && y >= btn.top - 8f && y <= btn.bottom + 8f
         if (e.action == MotionEvent.ACTION_DOWN) {
             toTrips = screen == 3 && x >= 74f && !onCon && !onBtn
+            toService = screen == 8 && x >= 74f && !onCon && !onBtn
             if (toTrips) trips.touch(e.action, x, y)
+            if (toService) service.touch(e.action, x, y)
+            return true
+        }
+        if (toService) {
+            service.touch(e.action, x, y)
+            if (e.action == MotionEvent.ACTION_UP) performClick()
             return true
         }
         if (toTrips) {
@@ -1132,6 +1148,7 @@ class DashView(
             val open = trips.detail
             if (screen == 2) onClear()
             else if (screen == 3 && open != null) host.deleteTrip(open)
+            else if (screen == 8) host.odoDialog()
             else { conOpen = true; hideAt = if (snap.conState == 2) -1L else 0L }
         } else if (onCon) {
             fun hit(r: RectF) = x >= r.left - 4f && x <= r.right + 4f && y >= r.top - 6f && y <= r.bottom + 6f

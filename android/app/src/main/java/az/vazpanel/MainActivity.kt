@@ -19,6 +19,7 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.Toast
 import android.widget.EditText
+import android.widget.LinearLayout
 import android.text.InputType
 import java.util.Locale
 import java.io.File
@@ -34,6 +35,10 @@ class MainActivity : Activity(), TripHost {
     private var rawVolt: Double? = null
     private var engineRan = false
     private var demoMode = false
+    override var book = ServiceBook()
+    private var bookReady = false
+    private val kmCounter = KmCounter()
+    private var savedKm = 0.0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -47,7 +52,7 @@ class MainActivity : Activity(), TripHost {
         })
         recorder.voltOff = prefs.getFloat("vOff", 0f).toDouble()
         dash.health = healthInfo(dash.health.history)
-        dash.screen = prefs.getInt("screen", 0).coerceIn(0, 3)
+        dash.screen = prefs.getInt("screen", 0).let { if (it == 8) 8 else it.coerceIn(0, 3) }
         setContentView(dash)
         hideBars()
         recorder.onNotice = { m, good -> dash.notice(m, if (good) Pal.green else Pal.amber) }
@@ -68,6 +73,7 @@ class MainActivity : Activity(), TripHost {
         val isDemo = prefs.getString("dev", null) == "demo"
         store.run {
             val all = try { store.list() } catch (_: Exception) { emptyList() }
+            val loaded = store.loadBook()
             runOnUiThread {
                 if (isDestroyed) return@runOnUiThread
                 val now = System.currentTimeMillis()
@@ -79,6 +85,10 @@ class MainActivity : Activity(), TripHost {
                     } else recorder.close(t, t.lastT.toLong())
                 }
                 dash.trips.list = all.filter { it.done }
+                // yuklenene qeder sayilan yol itmesin
+                if (!bookReady) loaded.counted += book.counted
+                book = loaded; bookReady = true; savedKm = book.counted
+                serviceNotice()
                 loadHealth()
                 dash.invalidate()
                 then()
@@ -153,6 +163,9 @@ class MainActivity : Activity(), TripHost {
     private fun syncStorage() {
         val want = if (publicStorage()) publicDir() else privateDir()
         if (store.dir == want) return
+        saveBook()
+        bookReady = false
+        book = ServiceBook()
         store.run {
             store.dir = want
             if (want != privateDir()) store.moveFrom(privateDir())
@@ -231,7 +244,8 @@ class MainActivity : Activity(), TripHost {
     }
 
     override fun onPause() {
-        prefs.edit().putInt("screen", if (dash.screen == 6) 1 else if (dash.screen >= 4) 0 else dash.screen).apply()
+        prefs.edit().putInt("screen", if (dash.screen == 6) 1 else if (dash.screen >= 4 && dash.screen != 8) 0 else dash.screen).apply()
+        saveBook()
         super.onPause()
     }
 
@@ -251,6 +265,8 @@ class MainActivity : Activity(), TripHost {
         recorder.voltOff = if (s.demo) 0.0 else offset()
         s.fix?.let { recorder.onFix(it, now) }
         recorder.onSnap(s, now)
+        book.counted += kmCounter.feed(s, recorder.trip)
+        if (book.counted - savedKm >= 0.2) saveBook()
 
         val v = TripRecorder.voltOf(s)
         val rpm = if (s.ecu == Link.OK) s.values["0C"] else null
@@ -337,6 +353,100 @@ class MainActivity : Activity(), TripHost {
         recorder.voltOff = off
         dash.health = healthInfo(dash.health.history)
         loadHealth()
+    }
+
+    // ---------- Servis ----------
+    /** Odometr yazisi olmayan bos defter fayla yazilmir (yeniden qurasdirmada kohnesini ortmesin). */
+    private fun saveBook() {
+        if (!bookReady || (book.odo.isEmpty() && book.history.isEmpty() && !userEdited)) return
+        savedKm = book.counted
+        store.saveBook(book)
+    }
+    private var userEdited = false
+
+    private fun changed() { userEdited = true; saveBook(); dash.invalidate() }
+
+    private fun serviceNotice() {
+        val due = book.due(System.currentTimeMillis()).filter { it.level >= 1 }
+        if (due.isEmpty()) return
+        val worst = due.maxByOrNull { it.level }!!
+        val more = if (due.size > 1) " (+${due.size - 1})" else ""
+        dash.notice("Servis: ${worst.item.name} ${if (worst.level == 2) "vaxtı keçib" else "vaxtı yaxınlaşır"}$more",
+            if (worst.level == 2) Pal.red else Pal.amber)
+    }
+
+    private fun numberInput(hintText: String, value: Int? = null) = EditText(this).apply {
+        inputType = InputType.TYPE_CLASS_NUMBER
+        hint = hintText
+        value?.let { setText(it.toString()) }
+    }
+
+    private fun notReady() = !bookReady.also { if (!it) toast("Məlumat hələ yüklənir, bir saniyə gözləyin.") }
+
+    override fun odoDialog() {
+        if (notReady()) return
+        val input = numberInput("Odometrdəki km (onda birsiz)")
+        AlertDialog.Builder(this).setTitle("Odometr yaz")
+            .setMessage("Cihaz panelindəki rəqəmi yazın. Qırmızı (onda bir) rəqəmi yazmayın.")
+            .setView(input)
+            .setPositiveButton("Yadda saxla") { _, _ ->
+                val v = input.text.toString().toIntOrNull()
+                if (v == null || v !in 0..999_999) { toast("Rəqəm uyğun deyil."); return@setPositiveButton }
+                fun add() { book.addOdo(v.toDouble(), System.currentTimeMillis()); changed(); serviceNotice() }
+                val doubt = book.doubt(v.toDouble())
+                if (doubt == null) add()
+                else AlertDialog.Builder(this).setTitle("Rəqəm düzdür?").setMessage(doubt)
+                    .setPositiveButton("Bəli, yaz") { _, _ -> add() }.setNegativeButton("Ləğv et", null).show()
+            }
+            .setNegativeButton("Ləğv et", null).show()
+    }
+
+    override fun serviceDone(id: String) {
+        if (notReady()) return
+        val item = book.items.firstOrNull { it.id == id } ?: return
+        val cur = book.current(System.currentTimeMillis())
+        if (cur == null) { toast("Əvvəlcə odometri yazın."); odoDialog(); return }
+        val input = numberInput("Dəyişiləndə odometr", book.reading(cur))
+        AlertDialog.Builder(this).setTitle("${item.name}: dəyişildi")
+            .setMessage("Hansı odometr rəqəmində dəyişilib? Keçmiş dəyişikliyi də yaza bilərsiniz.")
+            .setView(input)
+            .setPositiveButton("Yadda saxla") { _, _ ->
+                val now = System.currentTimeMillis()
+                val km = input.text.toString().toIntOrNull()?.let { book.pastTotal(it.toDouble(), now) }
+                if (km == null) toast("Rəqəm uyğun deyil: hazırkı odometrdən böyük ola bilməz.")
+                else { book.markDone(id, km, now); changed() }
+            }
+            .setNegativeButton("Ləğv et", null).show()
+    }
+
+    override fun serviceEdit(id: String?) {
+        if (notReady()) return
+        val item = book.items.firstOrNull { it.id == id }
+        val name = EditText(this).apply { hint = "Adı (məs. Antifriz)"; setText(item?.name ?: "") }
+        val interval = numberInput("Neçə km-dən bir", item?.interval?.toInt())
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            val pad = (20 * resources.displayMetrics.density).toInt()
+            setPadding(pad, 0, pad, 0)
+            addView(name); addView(interval)
+        }
+        val b = AlertDialog.Builder(this).setTitle(if (item == null) "Yeni bənd" else "Tənzimləmə")
+            .setView(box)
+            .setPositiveButton("Yadda saxla") { _, _ ->
+                val n = name.text.toString().trim()
+                val i = interval.text.toString().toIntOrNull()
+                if (n.isEmpty() || i == null || i < 100) { toast("Ad və ən azı 100 km interval yazın."); return@setPositiveButton }
+                if (item == null) book.items += ServiceItem("x${System.currentTimeMillis()}", n, i.toDouble())
+                else { item.name = n; item.interval = i.toDouble() }
+                changed()
+            }
+            .setNegativeButton("Ləğv et", null)
+        if (item != null) b.setNeutralButton("Bəndi sil") { _, _ ->
+            AlertDialog.Builder(this).setTitle("${item.name} silinsin?")
+                .setPositiveButton("Sil") { _, _ -> book.items.remove(item); changed() }
+                .setNegativeButton("Saxla", null).show()
+        }
+        b.show()
     }
 
     // ---------- Bluetooth ----------
