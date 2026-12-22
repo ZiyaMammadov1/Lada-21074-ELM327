@@ -1,0 +1,56 @@
+package az.vazpanel
+
+import java.io.File
+import java.util.concurrent.Executors
+
+/**
+ * Trip fayllari. Her trip iki fayldir:
+ *   trip_X.jsonl - saniyelik deyerler ve hadiseler (sona elave olunur)
+ *   trip_X.json  - yekun (siyahi yalniz bunu oxuyur)
+ * Fayl emeliyyatlari ayrica axinda, ardicil gedir.
+ */
+class TripStore(@Volatile var dir: File, private val onError: (String) -> Unit) : TripRecorder.Sink {
+    private val ex = Executors.newSingleThreadExecutor()
+
+    fun run(job: () -> Unit) {
+        ex.execute { try { job() } catch (e: Exception) { onError(e.message ?: e.javaClass.simpleName) } }
+    }
+
+    private fun log(id: String) = File(dir, "$id.jsonl")
+    private fun sum(id: String) = File(dir, "$id.json")
+
+    override fun line(id: String, line: String) = run { dir.mkdirs(); log(id).appendText(line + "\n") }
+
+    override fun summary(t: Trip) {
+        val js = t.toJson()   // reqemler esas axinda deyisir, ona gore metn indi hazirlanir
+        run { write(t.id, js) }
+    }
+
+    private fun write(id: String, js: String) {
+        dir.mkdirs()
+        val tmp = File(dir, "$id.tmp")
+        tmp.writeText(js)
+        if (!tmp.renameTo(sum(id))) { sum(id).writeText(js); tmp.delete() }
+    }
+
+    /** Yeniden kohneye. Yalniz run{} icinden cagirilmalidir. */
+    fun list(): List<Trip> = (dir.listFiles { f -> f.name.startsWith("trip_") && f.name.endsWith(".json") } ?: emptyArray())
+        .mapNotNull { try { Trip.fromJson(it.readText()) } catch (_: Exception) { null } }
+        .sortedByDescending { it.start }
+
+    fun load(id: String): TripLog = if (log(id).exists()) log(id).useLines { parseLog(it) } else TripLog(emptyList(), emptyList())
+
+    fun delete(id: String) { log(id).delete(); sum(id).delete() }
+
+    /** Kohne qovluqdaki trip-leri cari qovluga kocurur; menbe yalniz kocurme alinandan sonra silinir. */
+    fun moveFrom(old: File) {
+        if (old == dir) return
+        val files = old.listFiles { f -> f.name.startsWith("trip_") } ?: return
+        dir.mkdirs()
+        for (f in files) {
+            val to = File(dir, f.name)
+            if (!to.exists()) f.copyTo(to)
+            if (to.length() >= f.length()) f.delete()
+        }
+    }
+}

@@ -28,10 +28,11 @@ class Smooth {
 
 /**
  * Butun panel bir View-da cekilir: dizayn olculeri 844x390 vahiddir,
- * ekrana gore miqyaslanir. Ekranlar: 0 Panel, 1 Sensor, 2 Diaqnoz.
+ * ekrana gore miqyaslanir. Ekranlar: 0 Panel, 1 Sensor, 2 Diaqnoz, 3 Trip.
  */
 class DashView(
     ctx: Context,
+    private val host: TripHost,
     private val onAdapter: () -> Unit,
     private val onReconnect: () -> Unit,
     private val onClear: () -> Unit,
@@ -40,7 +41,9 @@ class DashView(
     private val H = 390f
     var screen = 0
 
-    private var snap = Snap()
+    internal val trips = TripScreen(this, host)
+    internal var snap = Snap()
+        private set
     private var lastSnapAt = 0L
     private val ic = Icons()
 
@@ -76,9 +79,20 @@ class DashView(
     // ekran miqyasi ve toxunma
     private var k = 1f; private var ox = 0f; private var oy = 0f
     private val btn = RectF()
+    private val tripBtn = RectF(291f, 338f, 625f, 368f)
+
+    // qisa bildiris (mes. "Baglanti quruldu")
+    private var noteText = ""; private var noteCol = 0; private var noteTill = 0L
+    fun notice(s: String, col: Int) {
+        noteText = s; noteCol = col; noteTill = System.currentTimeMillis() + 5000
+        invalidate(); postDelayed({ invalidate() }, 5100)
+    }
+
+    /** Testler ucun: cekilen her yazinin yeri. */
+    internal var probe: ((String, RectF) -> Unit)? = null
 
     // qosulma konsolu
-    private var conOpen = true
+    internal var conOpen = true
     private var conX = 0f
     private var shown = 0f
     private var hideAt = 0L
@@ -87,11 +101,11 @@ class DashView(
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
     private val tp = Paint(Paint.ANTI_ALIAS_FLAG)
     private val rf = RectF()
-    private val reg = Typeface.create("sans-serif", Typeface.NORMAL)
-    private val med = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-    private val bold = Typeface.create("sans-serif", Typeface.BOLD)
-    private val mono = Typeface.MONOSPACE
-    private val soft = android.graphics.Color.rgb(190, 197, 206)
+    internal val reg = Typeface.create("sans-serif", Typeface.NORMAL)
+    internal val med = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+    internal val bold = Typeface.create("sans-serif", Typeface.BOLD)
+    internal val mono = Typeface.MONOSPACE
+    internal val soft = android.graphics.Color.rgb(190, 197, 206)
 
     private fun f(x: Float, d: Int) = String.format(Locale.US, "%.${d}f", x)
 
@@ -161,7 +175,7 @@ class DashView(
         // konsol: surusme, setirlerin bir-bir dusmesi, ugurdan 3 san sonra gizlenme
         val total = snap.conTotal.toFloat()
         shown = if (reduce) total else min(total, max(shown + dt0 / 0.12f, total - 12f))
-        val tgt = if (conOpen && screen == 0) 1f else 0f
+        val tgt = if (conOpen) 1f else 0f
         conX = if (reduce) tgt else conX + (tgt - conX) * (1f - exp(-dt0 / 0.1f))
         val nowMs = System.currentTimeMillis()
         if (snap.conState == 2 && conOpen && shown >= total && hideAt == 0L) {
@@ -203,34 +217,42 @@ class DashView(
         drawRail(c)
         drawHeader(c)
         when (screen) {
-            0 -> { drawPanel(c); drawConsole(c) }
+            0 -> drawPanel(c)
             1 -> drawSensors(c)
-            else -> drawDiag(c)
+            2 -> drawDiag(c)
+            else -> trips.draw(c)
         }
+        drawConsole(c)
+        drawNotice(c)
         c.restore()
         if (!reduce) postInvalidateOnAnimation()
     }
 
     // ---------- komekciler ----------
-    private fun text(c: Canvas, s: String, x: Float, y: Float, size: Float, col: Int, tf: Typeface = reg, al: Paint.Align = Paint.Align.LEFT): Float {
+    internal fun text(c: Canvas, s: String, x: Float, y: Float, size: Float, col: Int, tf: Typeface = reg, al: Paint.Align = Paint.Align.LEFT): Float {
         tp.textSize = size; tp.color = col; tp.typeface = tf; tp.textAlign = al
         c.drawText(s, x, y, tp)
-        return tp.measureText(s)
+        val w = tp.measureText(s)
+        probe?.let {
+            val l = when (al) { Paint.Align.CENTER -> x - w / 2; Paint.Align.RIGHT -> x - w; else -> x }
+            it(s, RectF(l, y - size * 0.72f, l + w, y + size * 0.1f))
+        }
+        return w
     }
 
-    private fun textW(s: String, size: Float, tf: Typeface = reg): Float {
+    internal fun textW(s: String, size: Float, tf: Typeface = reg): Float {
         tp.textSize = size; tp.typeface = tf
         return tp.measureText(s)
     }
 
-    private fun fit(s: String, size: Float, w: Float, tf: Typeface = reg): String {
+    internal fun fit(s: String, size: Float, w: Float, tf: Typeface = reg): String {
         if (textW(s, size, tf) <= w) return s
         var e = s
         while (e.length > 1 && textW("$e…", size, tf) > w) e = e.dropLast(1)
         return "$e…"
     }
 
-    private fun wrap(s: String, size: Float, w: Float): List<String> {
+    internal fun wrap(s: String, size: Float, w: Float): List<String> {
         if (textW(s, size) <= w) return listOf(s)
         val words = s.split(" ")
         for (i in words.size - 1 downTo 1) {
@@ -240,12 +262,12 @@ class DashView(
         return listOf(fit(s, size, w))
     }
 
-    private fun rr(c: Canvas, l: Float, tt: Float, r: Float, b: Float, rad: Float, col: Int) {
+    internal fun rr(c: Canvas, l: Float, tt: Float, r: Float, b: Float, rad: Float, col: Int) {
         p.style = Paint.Style.FILL; p.color = col
         rf.set(l, tt, r, b); c.drawRoundRect(rf, rad, rad, p)
     }
 
-    private fun card(c: Canvas, l: Float, tt: Float, r: Float, b: Float) {
+    internal fun card(c: Canvas, l: Float, tt: Float, r: Float, b: Float) {
         rr(c, l, tt, r, b, 14f, Pal.card)
         p.style = Paint.Style.STROKE; p.strokeWidth = 1f; p.color = Pal.line
         rf.set(l, tt, r, b); c.drawRoundRect(rf, 14f, 14f, p)
@@ -260,14 +282,14 @@ class DashView(
     }
 
     // ---------- menyu ----------
-    private val navY = floatArrayOf(14f, 80f, 146f)
-    private val navLabel = arrayOf("Panel", "Sensor", "Diaqnoz")
+    private val navY = floatArrayOf(14f, 80f, 146f, 212f)
+    private val navLabel = arrayOf("Panel", "Sensor", "Diaqnoz", "Trip")
 
     private fun drawRail(c: Canvas) {
         p.style = Paint.Style.FILL; p.color = Pal.rail
         c.drawRect(-ox / k - 2f, -oy / k - 2f, 72f, H + oy / k + 2f, p)
         p.color = Pal.line; c.drawRect(72f, -oy / k - 2f, 73f, H + oy / k + 2f, p)
-        for (i in 0..2) {
+        for (i in navY.indices) {
             val y = navY[i]
             val on = i == screen
             if (on) rr(c, 8f, y, 64f, y + 58f, 13f, withAlpha(Pal.green, 0.13f))
@@ -275,7 +297,8 @@ class DashView(
             when (i) {
                 0 -> ic.navGauge(c, 36f, y + 22f, 20f, col)
                 1 -> ic.navPulse(c, 36f, y + 22f, 20f, col)
-                else -> ic.navEngine(c, 36f, y + 22f, 20f, col)
+                2 -> ic.navEngine(c, 36f, y + 22f, 20f, col)
+                else -> ic.navTrip(c, 36f, y + 22f, 20f, col)
             }
             text(c, navLabel[i], 36f, y + 46f, 10.5f, col, bold, Paint.Align.CENTER)
         }
@@ -312,18 +335,19 @@ class DashView(
                 titleEnd = 88f + text(c, "Sensorlar", 88f, 40f, 22f, Pal.ink, bold)
                 text(c, "Hava · alovlanma · lyambda · yanacaq korreksiyası", titleEnd + 14f, 39f, 11.5f, Pal.muted, med)
             }
+            3 -> trips.title(c)
             else -> {
                 titleEnd = 88f + text(c, "Diaqnostika", 88f, 40f, 22f, Pal.ink, bold)
                 val sub = listOf(snap.device, snap.elm, snap.proto).filter { it.isNotBlank() }.joinToString(" · ")
-                text(c, fit(sub, 11.5f, 330f, med), titleEnd + 14f, 39f, 11.5f, Pal.muted, med)
+                text(c, fit(sub, 11.5f, 270f, med), titleEnd + 14f, 39f, 11.5f, Pal.muted, med)
             }
         }
         // sag terefde duyme
-        val label = if (screen == 2) "Xətaları sil" else "Adapter"
+        val label = if (screen == 2) "Xətaları sil" else if (screen == 3 && trips.detail != null) "Trip-i sil" else "Adapter"
         val bw = textW(label, 13f, bold) + 30f
         btn.set(832f - bw, 16f, 832f, 48f)
         rr(c, btn.left, btn.top, btn.right, btn.bottom, 10f, android.graphics.Color.rgb(28, 32, 38))
-        val hot = screen == 0 && conOpen
+        val hot = conOpen && label == "Adapter"
         p.style = Paint.Style.STROKE; p.strokeWidth = if (hot) 1.6f else 1f; p.color = if (hot) Pal.amber else Pal.line
         c.drawRoundRect(btn, 10f, 10f, p)
         text(c, label, btn.centerX(), 37f, 13f, Pal.ink, bold, Paint.Align.CENTER)
@@ -462,6 +486,19 @@ class DashView(
         bar(c, h2 - 76f, 300f, 152f, sv / 200f, Pal.blue)
         val mw = text(c, "Maks: ", h2 - 76f, 323f, 12.5f, Pal.muted, med)
         text(c, "${f(maxSpd, 0)} km/s", h2 - 76f + mw, 323f, 12.5f, Pal.ink, bold)
+
+        // trip zolagi
+        val rec = host.recorder
+        val tr = rec.trip
+        val now = System.currentTimeMillis()
+        val tcol = if (tr == null) Pal.green else if (rec.linked) Pal.blue else Pal.amber
+        rr(c, tripBtn.left, tripBtn.top, tripBtn.right, tripBtn.bottom, 9f, withAlpha(tcol, 0.13f))
+        val tl = if (tr == null) "Trip başlat" else {
+            val sec = ((now - tr.start) / 1000).toLong()
+            String.format(Locale.US, "Trip · %.1f km · %d:%02d:%02d · %.2f L", rec.kmNow(now), sec / 3600, sec % 3600 / 60, sec % 60, tr.liters) +
+                (if (rec.linked) "" else " · bağlantı yoxdur")
+        }
+        text(c, fit(tl, 12.5f, 320f, bold), tripBtn.centerX(), tripBtn.centerY() + 4.5f, 12.5f, tcol, bold, Paint.Align.CENTER)
 
         // sag sutun
         val rx = 650f
@@ -636,7 +673,7 @@ class DashView(
         for ((i, l) in lines.withIndex()) text(c, fit(l, 10.5f, ew - 32f, mono), ex + 16f, 276f + i * 17f, 10.5f, Pal.ink, mono)
     }
 
-    // ================= Qosulma konsolu (yalniz Panel) =================
+    // ================= Qosulma konsolu (butun sehifelerde) =================
     private val stageNames = arrayOf("Bluetooth", "Adapter", "Protokol", "ECU")
 
     private fun lineColor(k: LK) = when (k) {
@@ -657,9 +694,11 @@ class DashView(
     }
 
     private fun drawConsole(c: Canvas) {
-        // qosulma bitene qeder arxadaki panel solgun qalir
-        if (snap.ecu != Link.OK) {
-            p.style = Paint.Style.FILL; p.color = withAlpha(Pal.bg, 0.55f)
+        // arxadaki sehife xefif qaralir: Panelde qosulma bitene qeder, diger sehifelerde konsol gorunende
+        // (tarixceye masin olmadan da baxmaq olsun)
+        val shade = if (screen == 0 && snap.ecu != Link.OK) 1f else conX
+        if (shade > 0.01f) {
+            p.style = Paint.Style.FILL; p.color = withAlpha(Pal.bg, 0.55f * shade)
             c.drawRect(74f, 56f, W + ox / k + 2f, H + oy / k + 2f, p)
         }
         if (conX < 0.01f) return
@@ -726,17 +765,44 @@ class DashView(
         if (cur > 0f) { p.style = Paint.Style.FILL; p.color = Pal.ink; c.drawRect(x0 + 60f, y - 10f, x0 + 66.5f, y + 2f, p) }
     }
 
+    private fun drawNotice(c: Canvas) {
+        if (System.currentTimeMillis() >= noteTill) return
+        val s = fit(noteText, 12.5f, 600f, bold)
+        val w = textW(s, 12.5f, bold) + 36f
+        val l = 458f - w / 2
+        rr(c, l, 336f, l + w, 368f, 10f, android.graphics.Color.rgb(28, 32, 38))
+        p.style = Paint.Style.STROKE; p.strokeWidth = 1.4f; p.color = noteCol
+        rf.set(l, 336f, l + w, 368f); c.drawRoundRect(rf, 10f, 10f, p)
+        text(c, s, 458f, 356.5f, 12.5f, noteCol, bold, Paint.Align.CENTER)
+    }
+
     // ================= toxunma =================
+    private var toTrips = false
+
     override fun onTouchEvent(e: MotionEvent): Boolean {
-        if (e.action == MotionEvent.ACTION_DOWN) return true
-        if (e.action != MotionEvent.ACTION_UP) return super.onTouchEvent(e)
         val x = (e.x - ox) / k; val y = (e.y - oy) / k
+        val onCon = conX > 0.5f && x >= 350f && y >= 58f
+        val onBtn = x >= btn.left - 6f && x <= btn.right + 6f && y >= btn.top - 8f && y <= btn.bottom + 8f
+        if (e.action == MotionEvent.ACTION_DOWN) {
+            toTrips = screen == 3 && x >= 74f && !onCon && !onBtn
+            if (toTrips) trips.touch(e.action, x, y)
+            return true
+        }
+        if (toTrips) {
+            trips.touch(e.action, x, y)
+            if (e.action == MotionEvent.ACTION_UP) performClick()
+            return true
+        }
+        if (e.action != MotionEvent.ACTION_UP) return super.onTouchEvent(e)
         if (x < 72f) {
-            for (i in 0..2) if (y >= navY[i] - 4f && y <= navY[i] + 62f) { screen = i; invalidate() }
-        } else if (x >= btn.left - 6f && x <= btn.right + 6f && y >= btn.top - 8f && y <= btn.bottom + 8f) {
+            for (i in navY.indices) if (y >= navY[i] - 4f && y <= navY[i] + 62f) { screen = i; invalidate() }
+        } else if (onBtn) {
             // Adapter: konsolu (yeniden) acir; Diaqnozda: Xetalari sil
-            if (screen == 2) onClear() else { screen = 0; conOpen = true; hideAt = if (snap.conState == 2) -1L else 0L }
-        } else if (screen == 0 && conX > 0.5f) {
+            val open = trips.detail
+            if (screen == 2) onClear()
+            else if (screen == 3 && open != null) host.deleteTrip(open)
+            else { conOpen = true; hideAt = if (snap.conState == 2) -1L else 0L }
+        } else if (onCon) {
             fun hit(r: RectF) = x >= r.left - 4f && x <= r.right + 4f && y >= r.top - 6f && y <= r.bottom + 6f
             when {
                 hit(cClose) -> conOpen = false
@@ -744,6 +810,7 @@ class DashView(
                 hit(cDev) -> { hideAt = 0L; onAdapter() }
             }
         }
+        else if (screen == 0 && tripBtn.contains(x, y)) { if (host.recorder.trip == null) host.startTrip() else screen = 3 }
         invalidate()
         performClick()
         return true

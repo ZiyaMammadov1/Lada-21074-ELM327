@@ -1,0 +1,134 @@
+package az.vazpanel
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.RectF
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+/** Butun sehifeler heqiqi srift olculeri ile cekilir: yazilar ekrandan cixmamali ve ust-uste dusmemelidir. */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "w844dp-h390dp-land")
+class ScreenTest {
+    private val sink = object : TripRecorder.Sink {
+        val lines = ArrayList<String>()
+        override fun line(id: String, line: String) { lines += line }
+        override fun summary(t: Trip) {}
+    }
+    private val host = object : TripHost {
+        override val recorder = TripRecorder(sink)
+        override fun publicStorage() = false
+        override fun gpsReady() = true
+        override fun startTrip() {}
+        override fun stopTrip() {}
+        override fun loadTrip(id: String, done: (TripLog) -> Unit) = done(parseLog(sink.lines.asSequence()))
+        override fun deleteTrip(t: Trip) {}
+        override fun askStorage() {}
+    }
+    private val now = System.currentTimeMillis()
+
+    private fun snap(at: Long, i: Int, ok: Boolean = true) = Snap(
+        phone = if (ok) Link.OK else Link.NO, ecu = if (ok) Link.OK else Link.NO, device = "OBDII", elm = "ELM327 v2.1",
+        proto = "ISO 14230-4 KWP (fast)", ecuId = listOf("identifikasiya alınmadı"), supported = "01 03 04 05 06 07 0C 0D 0E 0F 10 11 13 14 15 1C 20 21",
+        mil = true, dtcs = listOf("P0505", "P0130"), fuelSys = fuelSystem(1), volt = "14.1V", cycleMs = 2385, spdAt = at, mafAt = at,
+        values = mapOf("0C" to 2450.0, "0D" to 40.0 + i % 80, "05" to 104.0, "11" to 45.0, "04" to 62.0, "10" to 22.0, "14" to 0.62,
+            "15" to 0.71, "0E" to 24.5, "06" to -3.9, "07" to 1.2, "0F" to 49.0, "1F" to 754.0, "21" to 31.0),
+        stages = List(4) { if (ok) St.OK else St.ERR }, conState = if (ok) 2 else 1,
+        console = listOf(CLine(12.4f, LK.ERR, "ECU ilə əlaqə itdi")), conTotal = 1,
+    )
+
+    private fun check(name: String, v: DashView) {
+        val texts = ArrayList<Pair<String, RectF>>()
+        val c = Canvas(Bitmap.createBitmap(1688, 780, Bitmap.Config.ARGB_8888))
+        v.draw(c)
+        v.probe = { s, r -> if (s.isNotBlank()) texts += s to r }
+        v.draw(c)
+        v.probe = null
+        assertTrue("$name bosdur", texts.size > 5)
+        val bad = ArrayList<String>()
+        for ((s, r) in texts) if (r.left < 0 || r.right > 844 || r.top < 0 || r.bottom > 390) bad += "kenar '$s' $r"
+        for (i in texts.indices) for (j in 0 until i) {
+            val a = texts[i].second; val b = texts[j].second
+            if (minOf(a.right, b.right) - maxOf(a.left, b.left) > 1f && minOf(a.bottom, b.bottom) - maxOf(a.top, b.top) > 1f)
+                bad += "'${texts[j].first}' x '${texts[i].first}'"
+        }
+        assertEquals("$name: ", "", bad.joinToString(" | "))
+    }
+
+    private fun view(): DashView {
+        val v = DashView(RuntimeEnvironment.getApplication(), host, {}, {}, {})
+        v.layout(0, 0, 1688, 780); v.conOpen = false
+        return v
+    }
+
+    private fun drive(n: Int) {
+        val start = now - n * 1000L
+        host.recorder.start(start, snap(start, 0))
+        for (i in 0..n) {
+            val at = start + i * 1000L
+            host.recorder.onFix(Fix(at, 40.4 + i * 1e-4, 49.8 + i * 2e-4, 15f, 60f, 5f), at)
+            host.recorder.onSnap(snap(if (i in 100..130) start + 99_000 else at, i, i !in 100..130), at)
+        }
+    }
+
+    @Test fun mainPages() {
+        val v = view()
+        for (ok in listOf(true, false)) for (s in 0..3) {
+            v.update(snap(now, 5, ok)); v.conOpen = false; v.screen = s
+            check("sehife $s ok=$ok", v)
+        }
+    }
+
+    @Test fun activeTrip() {
+        drive(300)
+        val v = view()
+        v.update(snap(now, 5)); v.conOpen = false
+        for (s in listOf(0, 3)) { v.screen = s; check("aktiv trip $s", v) }
+        host.recorder.onSnap(snap(now, 5, false), now)
+        for (s in listOf(0, 3)) { v.screen = s; check("aktiv trip kesilib $s", v) }
+    }
+
+    @Test fun historyAndDetail() {
+        drive(300)
+        val t = host.recorder.finish(now)!!
+        val v = view()
+        v.update(snap(now, 5)); v.conOpen = false; v.screen = 3
+        v.trips.list = listOf(t, Trip("trip_b").apply { name = "Gündüz gedişi, cənub-şərq · 21 dek 13:05"; start = 1.0; end = 5e6; km = 12.0; liters = 1.1; score = 8.4 })
+        check("tarixce", v)
+        v.trips.open(t)
+        val names = listOf("hadiseler", "marsrut", "xal")
+        for (i in 0..2) {
+            tap(v, listOf(600f, 670f, 733f)[i], 140f)
+            check("detal ${names[i]}", v)
+        }
+        tap(v, 320f, 200f)
+        check("detal kursor", v)
+    }
+
+    private fun tap(v: DashView, x: Float, y: Float) {
+        for (a in listOf(android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_UP))
+            v.onTouchEvent(android.view.MotionEvent.obtain(0, 0, a, x * 2, y * 2, 0))
+    }
+
+    @Test fun consoleOpensOnEveryPage() {
+        val v = view()
+        v.update(snap(now, 5)); v.update(snap(now, 5, false))
+        assertTrue(v.conOpen)
+        for (s in 0..3) {
+            v.screen = s
+            val seen = ArrayList<String>()
+            repeat(60) { v.draw(Canvas(Bitmap.createBitmap(1688, 780, Bitmap.Config.ARGB_8888))); Thread.sleep(10) }
+            v.probe = { t, _ -> seen += t }
+            v.draw(Canvas(Bitmap.createBitmap(1688, 780, Bitmap.Config.ARGB_8888)))
+            v.probe = null
+            assertTrue("sehife $s", "Qoşulma konsolu" in seen)
+        }
+    }
+}

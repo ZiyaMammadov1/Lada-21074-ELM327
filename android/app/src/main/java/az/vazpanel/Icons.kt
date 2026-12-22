@@ -369,6 +369,15 @@ class Icons {
 
     fun navEngine(c: Canvas, cx: Float, cy: Float, size: Float, col: Int) = engine(c, cx, cy, size, col, 1f)
 
+    /** Trip: iki noqte arasinda yol. */
+    fun navTrip(c: Canvas, cx: Float, cy: Float, size: Float, col: Int) = box(c, cx, cy, size) {
+        c.drawCircle(-7f, 7f, 2.6f, stroke(col, 2f)); c.drawCircle(7f, -7f, 2.6f, stroke(col, 2f))
+        path.reset(); path.moveTo(-4f, 7f); path.lineTo(4f, 7f); path.quadTo(8f, 7f, 8f, 3.5f)
+        path.quadTo(8f, 0f, 4f, 0f); path.lineTo(-4f, 0f); path.quadTo(-8f, 0f, -8f, -3.5f)
+        path.quadTo(-8f, -7f, -4f, -7f); path.lineTo(4f, -7f)
+        c.drawPath(path, stroke(col, 2f))
+    }
+
     companion object {
         fun pulse(t: Float, period: Float) = 0.5f + 0.5f * sin(t / period * 2f * PI.toFloat())
         fun blink(t: Float, period: Float) = abs(sin(t / period * PI.toFloat()))

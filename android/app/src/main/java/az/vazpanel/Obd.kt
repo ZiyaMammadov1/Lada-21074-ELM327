@@ -60,6 +60,11 @@ data class Snap(
     val volt: String? = null,
     val cycleMs: Long = 0,
     val lastPid: String = "",
+    /** Suret ve hava serfinin son ugurlu oxunma vaxti: trip kohne deyeri tekrar saymasin. */
+    val spdAt: Long = 0,
+    val mafAt: Long = 0,
+    /** Yalniz demoda: saxta GPS. */
+    val fix: Fix? = null,
     val demo: Boolean = false,
     /** Qosulma konsolu: son setirler ve indiye qeder yazilan setirlerin umumi sayi. */
     val console: List<CLine> = emptyList(),
@@ -292,7 +297,7 @@ class ElmSource(private val dev: BluetoothDevice, onSnap: (Snap) -> Unit) : Sour
         val vals = HashMap<String, Double>()
         var k = 0; var fail = 0; var tV = 0L; var tD = System.currentTimeMillis()
 
-        while (running && fail < 5) {
+        while (running && fail < 3) {
             val t0 = System.currentTimeMillis()
             var okCount = 0
             for (p in fast) if (q(p, vals)) okCount++
@@ -305,7 +310,7 @@ class ElmSource(private val dev: BluetoothDevice, onSnap: (Snap) -> Unit) : Sour
             if (t0 - tV > 2000) { s = s.copy(volt = cmd("ATRV")); tV = t0 }
             if (t0 - tD > 15000) { readDtc(false); tD = t0 }
             fail = if (okCount > 0) 0 else fail + 1
-            s = s.copy(values = HashMap(vals), lastPid = last, cycleMs = System.currentTimeMillis() - t0); post()
+            s = s.copy(values = HashMap(vals), spdAt = spdAt, mafAt = mafAt, lastPid = last, cycleMs = System.currentTimeMillis() - t0); post()
             if (k == 1) con(LK.INFO, "İlk dövr: ${s.cycleMs} ms")
             val left = 100 - (System.currentTimeMillis() - t0)
             if (left > 0) Thread.sleep(left)
@@ -316,13 +321,19 @@ class ElmSource(private val dev: BluetoothDevice, onSnap: (Snap) -> Unit) : Sour
 
     /** "1" sonlugu: ELM ilk cavabdan sonra gozlemeden qaytarir (suretlendirir). */
     private var oneReply = true
+    private var spdAt = 0L
+    private var mafAt = 0L
 
     private fun q(p: Pid, vals: HashMap<String, Double>): Boolean {
         var r = cmd("01" + p.id + (if (oneReply) "1" else ""), 800)
         if (oneReply && r.contains("?")) { oneReply = false; r = cmd("01" + p.id, 1000) }
         val b = bytesAfter(r, "41" + p.id)
         val v = try { b?.let { p.calc(it) } } catch (_: Exception) { null }
-        if (v != null) vals[p.id] = v
+        if (v != null) {
+            vals[p.id] = v
+            val now = System.currentTimeMillis()
+            if (p.id == "0D") spdAt = now else if (p.id == "10") mafAt = now
+        }
         return v != null
     }
 
@@ -389,6 +400,20 @@ class DemoSource(onSnap: (Snap) -> Unit) : Source(onSnap) {
         con(LK.OK, "Hazırdır · canlı məlumat axını başladı (dövr ≈ 2400 ms)"); stage(3, St.OK, 2)
     }
 
+    /** Yolda elaqenin kesilib berpa olunmasi. */
+    private fun drop() {
+        s = s.copy(phone = Link.NO, ecu = Link.NO, fix = null, stages = List(4) { St.WAIT }, conState = 1)
+        con(LK.ERR, "ECU ilə əlaqə itdi (demo)"); stage(0, St.ERR, 1); w(1500)
+        con(LK.WARN, "3 san sonra yenidən qoşulur..."); w(3000)
+        s = s.copy(phone = Link.TRYING); stage(0, St.RUN)
+        con(LK.HEAD, "Bluetooth yoxlanılır..."); w(1500)
+        s = s.copy(phone = Link.OK, ecu = Link.TRYING)
+        con(LK.OK, "[Telefon ↔ ELM327] OK"); stage(0, St.OK); stage(1, St.OK); stage(2, St.RUN); w(2000)
+        con(LK.OK, "[ELM327 ↔ Maşın] OK · protokol: AUTO"); stage(2, St.OK); stage(3, St.RUN); w(1000)
+        s = s.copy(ecu = Link.OK)
+        con(LK.OK, "Hazırdır · canlı məlumat axını davam edir"); stage(3, St.OK, 2)
+    }
+
     override fun run() {
         try {
             script()
@@ -398,8 +423,10 @@ class DemoSource(onSnap: (Snap) -> Unit) : Source(onSnap) {
             val sup = "01 03 04 05 06 07 0C 0D 0E 0F 10 11 13 14 15 1C 1F 20 21"
             val slow = listOf("05", "15", "0E", "06", "07", "0F", "1F", "21", "04")
             var k = 0
+            var lat = 40.4093; var lon = 49.8671
             while (running) {
                 t += 0.9
+                if (++k % 80 == 0) drop()   // ~72 saniyeden bir elaqe kesilmesi de gosterilir
                 // dovr: dayanma -> suretlenme -> yavaslama (~36 san)
                 val sw = max(0.0, sin(t / 5.7)).pow(1.5)
                 val open = sw > 0.9
@@ -413,10 +440,17 @@ class DemoSource(onSnap: (Snap) -> Unit) : Source(onSnap) {
                     "06" to (if (open) 0.0 else j(10.0)), "07" to 6 * sin(t / 40), "0F" to min(49.0, 37 + t / 10),
                     "1F" to t, "21" to 31.0,
                 )
+                // saxta marsrut: istiqamet yavas-yavas donur
+                val brg = (40 + 70 * sin(t / 45) + t / 4) % 360
+                val step = 95 * sw / 3.6 * 0.9
+                lat += step * kotlin.math.cos(Math.toRadians(brg)) / 111_320
+                lon += step * sin(Math.toRadians(brg)) / (111_320 * 0.7615)
+                val now = System.currentTimeMillis()
                 s = s.copy(
+                    spdAt = now, mafAt = now, fix = Fix(now, lat, lon, (95 * sw / 3.6).toFloat(), brg.toFloat(), 5f),
                     phone = Link.OK, ecu = Link.OK, elm = "ELM327 v2.1", proto = "AUTO",
                     ecuId = listOf("VIN: IIII (demo)"), supported = sup,
-                    mil = false, dtcs = emptyList(), values = v, lastPid = slow[k++ % slow.size],
+                    mil = false, dtcs = emptyList(), values = v, lastPid = slow[k % slow.size],
                     fuelSys = fuelSystem(if (open) 4 else 2),
                     volt = String.format(java.util.Locale.US, "%.1fV", 13.6 + 0.9 * sin(t / 9)),
                     cycleMs = 2300L + rnd.nextInt(280),
