@@ -266,6 +266,16 @@ class ScreenTest {
         check("panel xeberdarliqla", v)
     }
 
+    @Test fun iconsMoveOnlyWithRealData() {
+        val v = view()
+        v.update(Snap(ecu = Link.OK, demo = true)); v.conOpen = false; check("demo", v)
+        assertTrue("demoda sabit", !v.live)
+        v.update(Snap(ecu = Link.NO)); check("elaqe yox", v)
+        assertTrue("elaqesiz sabit", !v.live)
+        v.update(Snap(ecu = Link.OK)); check("real", v)
+        assertTrue("real melumatda hereket", v.live)
+    }
+
     @Test fun consoleOpensOnEveryPage() {
         val v = view()
         v.update(snap(now, 5)); v.update(snap(now, 5, false))

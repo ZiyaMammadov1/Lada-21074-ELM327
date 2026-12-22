@@ -93,6 +93,10 @@ class DashView(
     private var lastJournal = 0L
     private val hms = SimpleDateFormat("HH:mm:ss", Locale.US)
 
+    // ikonlar yalniz real canli melumat gelende hereket edir (demo ve qirilmis elaqede sabit)
+    internal var live = false
+    private var ta = 0f          // ikon animasiyasinin vaxti
+
     // hereketi azalt
     private var reduce = false
     private var reduceCheckedAt = 0L
@@ -208,18 +212,21 @@ class DashView(
         val dt = if (reduce) 0f else dt0
         for (s in all) s.step(dt0, reduce)
         t += dt
+        live = !reduce && !snap.demo && snap.ecu == Link.OK && nowMs - lastSnapAt < 6000
+        val di = if (live) dt else 0f
+        ta += di
         val r = rpm.v
-        if (has("0C") && r > 200) pPiston += dt / max(0.08f, 722f / r)
-        if (spd.v >= 1f) pRoad += dt * (0.4f + spd.v / 35f)
+        if (has("0C") && r > 200) pPiston += di / max(0.08f, 722f / r)
+        if (spd.v >= 1f) pRoad += di * (0.4f + spd.v / 35f)
         val tf = (thr.v / 100f).coerceIn(0f, 1f)
-        if (tf > 0.02f) pAir += dt / (1.6f - 1.3f * tf)
-        pDrop += dt / (2.4f / max(lph.v, 0.4f)).coerceIn(0.25f, 3f)
-        pPump += dt * (0.3f + lph.v / 2.5f)
-        fanRot += dt * 72f * max(maf.v, 0f)
-        if (r > 200) pSpark += dt * r / 700f
-        pWave1 += dt * 1.6f; pWave2 += dt * 0.35f; pTrend += dt * 0.5f; pIat += dt * 0.8f
-        pHeat += dt / (if (temp.v > 95f) 0.8f else 1.8f)
-        pMilRoad += dt * 0.6f
+        if (tf > 0.02f) pAir += di / (1.6f - 1.3f * tf)
+        pDrop += di / (2.4f / max(lph.v, 0.4f)).coerceIn(0.25f, 3f)
+        pPump += di * (0.3f + lph.v / 2.5f)
+        fanRot += di * 72f * max(maf.v, 0f)
+        if (r > 200) pSpark += di * r / 700f
+        pWave1 += di * 1.6f; pWave2 += di * 0.35f; pTrend += di * 0.5f; pIat += di * 0.8f
+        pHeat += di / (if (temp.v > 95f) 0.8f else 1.8f)
+        pMilRoad += di * 0.6f
     }
 
     private fun fr(x: Float) = x - kotlin.math.floor(x)
@@ -588,7 +595,7 @@ class DashView(
         val vf = (volt.v - 11f) / 4f
         card(c, r.left, r.top, r.right, r.bottom)
         tile(c, r.left + 14f, r.centerY() - 23f, 46f, col)
-        ic.battery(c, r.left + 37f, r.centerY(), 28f, vf, col, if (reduce) 1f else Icons.blink(t, 1.2f))
+        ic.battery(c, r.left + 37f, r.centerY(), 28f, vf, col, if (!live) 1f else Icons.blink(ta, 1.2f))
         val x = r.left + 74f
         text(c, "Generator", x, r.top + 26f, 11.5f, soft, reg)
         text(c, "›", r.right - 16f, r.top + 27f, 17f, Pal.muted, bold, Paint.Align.RIGHT)
@@ -788,7 +795,7 @@ class DashView(
         sensorCard(c, cx(0), y0, w, h, Pal.blue, "Hava sərfi", null, if (has("10")) f(m, 2) else "--", has("10"), "q/san", null) { x, y ->
             ic.fan(c, x, y, 30f, Pal.blue, fanRot)
         }
-        val flash = if (reduce) 1f else max(0f, 1f - fr(pSpark) * 4f)
+        val flash = if (!live) 1f else max(0f, 1f - fr(pSpark) * 4f)
         sensorCard(c, cx(1), y0, w, h, Pal.yellow, "Alovlanma bucağı", null, if (has("0E")) f(adv.v, 1) else "--", has("0E"), "° (dərəcə)", null) { x, y ->
             ic.sparkPlug(c, x, y, 30f, Pal.yellow, if (rpm.v > 200) flash else 0f)
         }
@@ -807,7 +814,7 @@ class DashView(
         sensorCard(c, cx(2), y1, w, h, Pal.blue, "Daxil olan hava", null, if (has("0F")) f(ia, 0) else "--", has("0F"), "°C", null) { x, y ->
             ic.intake(c, x, y, 30f, ia / 80f, Pal.orange, fr(pIat), Pal.blue)
         }
-        val up = if (upBase < 0) -1f else upBase + (if (reduce || snap.ecu != Link.OK) 0f else (System.currentTimeMillis() - upAt) / 1000f)
+        val up = if (upBase < 0) -1f else upBase + (if (!live) 0f else (System.currentTimeMillis() - upAt) / 1000f)
         val ut = if (up < 0) "--" else { val sec = up.toInt(); String.format(Locale.US, "%d:%02d", sec / 60, sec % 60) }
         sensorCard(c, cx(3), y1, w, h, Pal.green, "İşləmə vaxtı", null, ut, up >= 0, "dəq:san", null) { x, y ->
             ic.stopwatch(c, x, y, 30f, Pal.green, if (up < 0) 0f else up.toInt() * 6f)
@@ -1058,7 +1065,7 @@ class DashView(
 
         val mil = snap.mil
         val milCol = when (mil) { true -> Pal.red; false -> Pal.dim; null -> Pal.dim }
-        val breath = if (reduce) 1f else 0.4f + 0.6f * Icons.pulse(t, 3f)
+        val breath = if (!live) 1f else 0.4f + 0.6f * Icons.pulse(ta, 3f)
         diagRow(c, x, rowC[0], milCol, "Check Engine (MIL)", when (mil) { true -> "Yanır"; false -> "Sönük"; null -> "bilinmir" },
             when (mil) { true -> Pal.red; false -> Pal.green; null -> Pal.dim }) { a, b -> ic.engine(c, a, b, 26f, milCol, breath) }
         if (mil != null) {
@@ -1070,7 +1077,7 @@ class DashView(
 
         val d = snap.dtcs
         val dc = if (d.isEmpty()) Pal.green else Pal.red
-        val draw = if (reduce) 1f else ((t % 2.4f) / 1.2f).coerceAtMost(1f)
+        val draw = if (!live) 1f else ((ta % 2.4f) / 1.2f).coerceAtMost(1f)
         diagRow(c, x, rowC[1], dc, "Xəta kodları (DTC)", if (d.isEmpty()) "Xəta kodu yoxdur" else d.joinToString(", "), dc) { a, b ->
             ic.shield(c, a, b, 26f, dc, draw)
         }
@@ -1078,7 +1085,7 @@ class DashView(
 
         val fs = snap.fuelSys?.replaceFirstChar { it.uppercase() } ?: "--"
         diagRow(c, x, rowC[2], Pal.purple, "Yanacaq sistemi", fs, if (snap.fuelSys != null) Pal.purple else Pal.dim) { a, b ->
-            ic.cycle(c, a, b, 26f, Pal.purple, if (reduce) 0f else t * 90f)
+            ic.cycle(c, a, b, 26f, Pal.purple, ta * 90f)
         }
 
         // MIL yanarken gedilen yol
@@ -1094,7 +1101,7 @@ class DashView(
         val ex = 462f; val ew = 370f
         card(c, ex, 62f, ex + ew, 222f)
         tile(c, ex + 14f, 74f, 32f, Pal.blue)
-        ic.chip(c, ex + 30f, 90f, 22f, Pal.blue, if (reduce) 1f else Icons.pulse(t, 1.6f))
+        ic.chip(c, ex + 30f, 90f, 22f, Pal.blue, if (!live) 1f else Icons.pulse(ta, 1.6f))
         text(c, "ECU", ex + 56f, 95f, 14f, Pal.ink, bold)
         val id = snap.ecuId.firstOrNull()
         if (id != null) {
@@ -1117,7 +1124,7 @@ class DashView(
             text(c, pid, px + 13f, py + 13.5f, 10.5f, if (on) Pal.bg else soft, mono, Paint.Align.CENTER)
             px += 30f
         }
-        ic.refresh(c, ex + 24f, 203f, 15f, Pal.green, if (reduce) 0f else t * 120f)
+        ic.refresh(c, ex + 24f, 203f, 15f, Pal.green, ta * 120f)
         val lw = text(c, "Yenilənmə dövrü", ex + 38f, 207.5f, 11.5f, Pal.muted, reg)
         text(c, if (snap.cycleMs > 0) "${snap.cycleMs} ms" else "--", ex + 46f + lw, 207.5f, 13f, Pal.ink, bold)
 
