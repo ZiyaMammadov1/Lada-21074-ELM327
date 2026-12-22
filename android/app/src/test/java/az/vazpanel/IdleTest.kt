@@ -12,7 +12,7 @@ class IdleTest {
     private fun trip(x: List<Sample>) = tripIdle(TripLog(x, emptyList()), 0)
 
     @Test fun measuresWobbleOfWarmStandingEngine() {
-        val t = trip((0..29).map { s(it, if (it % 2 == 0) 750.0 else 950.0) })
+        val t = trip((0..28).map { s(it, if (it % 2 == 0) 750.0 else 950.0) })
         assertEquals(850.0, t.mean!!, 1.0)
         assertEquals(100.0, t.dev!!, 1.0)
     }
