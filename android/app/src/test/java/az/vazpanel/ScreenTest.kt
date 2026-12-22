@@ -138,6 +138,7 @@ class ScreenTest {
     @Test fun fuelPageOpensFromSummaryCard() {
         val v = view()
         v.update(snap(now, 5)); v.conOpen = false; v.screen = 0
+        check("panel", v)
         tap(v, 740f, 280f)
         assertEquals(5, v.screen)
         check("yanacaq bos", v)
