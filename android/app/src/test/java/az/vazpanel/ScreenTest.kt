@@ -37,6 +37,10 @@ class ScreenTest {
         override fun odoDialog() {}
         override fun serviceDone(id: String) {}
         override fun serviceEdit(id: String?) {}
+        override fun loadRoutes() {}
+        override fun rename(fields: List<Triple<String, String, String>>) {}
+        override fun autoTrip() = true
+        override fun toggleAuto() {}
     }
     private val now = System.currentTimeMillis()
 
@@ -197,6 +201,24 @@ class ScreenTest {
         check("servis dolu", v)
         tap(v, 214f, 342f)
         check("servis tarixce", v)
+    }
+
+    @Test fun routesPagesFromTripPage() {
+        val v = view()
+        v.update(snap(now, 5)); v.conOpen = false; v.screen = 3
+        check("trip siyahi", v)
+        tap(v, 200f, 32f)
+        assertEquals(9, v.screen)
+        check("marsrut bos", v)
+        fun path(bend: Double) = (0..40).map { Pt(40.4 + bend * Math.sin(Math.PI * it / 40), 49.8 + it * 0.0025) }
+        v.routes.book = RouteBook((0..30).map { RouteTrip("t$it", now - it * 43_200_000L, (30.0 + it % 9) * 60_000, 8.6, 0.9, 240_000.0, it % 4 == 0, path(if (it % 3 == 0) 0.02 else 0.0)) },
+            mapOf("p:40.4,49.8" to "Mənzil yerləşən bina", "p:40.4,49.9" to "İş yeri, Nizami küçəsi"))
+        check("yollar", v)
+        tap(v, 695f, 76f); check("hesabat", v)
+        tap(v, 260f, 120f); check("hesabat ay", v)
+        tap(v, 785f, 76f); check("cedvel", v)
+        tap(v, 100f, 32f)
+        assertEquals(3, v.screen)
     }
 
     @Test fun consoleOpensOnEveryPage() {

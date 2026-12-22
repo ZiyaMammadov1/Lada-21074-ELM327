@@ -39,6 +39,13 @@ class MainActivity : Activity(), TripHost {
     private var bookReady = false
     private val kmCounter = KmCounter()
     private var savedKm = 0.0
+    private val auto = AutoTrip()
+    private var gpsMoveAt = 0L
+    private val routeCache = HashMap<String, RouteTrip?>()
+    private val ticker = android.os.Handler(android.os.Looper.getMainLooper())
+    private val tick = object : Runnable {
+        override fun run() { autoCheck(null, false); ticker.postDelayed(this, 20_000) }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -59,6 +66,60 @@ class MainActivity : Activity(), TripHost {
 
         // yarimciq trip varsa evvelce o berpa olunur, sonra adapter qosulur
         openStore { reconnect() }
+        ticker.postDelayed(tick, 20_000)
+        // avtomatik tripin marsrutu ucun GPS icazesi bir defe evvelceden soruşulur
+        if (autoTrip() && !hasGps() && !prefs.getBoolean("askedGps", false)) {
+            prefs.edit().putBoolean("askedGps", true).apply()
+            requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION), 2)
+        }
+    }
+
+    // ---------- Avtomatik trip ----------
+    override fun autoTrip() = prefs.getBoolean("autoTrip", true)
+
+    override fun toggleAuto() {
+        prefs.edit().putBoolean("autoTrip", !autoTrip()).apply()
+        dash.notice(if (autoTrip()) "Avtomatik trip açıqdır: gediş özü başlayıb bitəcək" else "Avtomatik trip bağlandı", Pal.blue)
+    }
+
+    /** running: null = bu anda ECU melumati yoxdur. */
+    private fun autoCheck(running: Boolean?, moving: Boolean) {
+        if (!autoTrip() || !bookReady || demoMode) return
+        val now = System.currentTimeMillis()
+        val t = recorder.trip
+        val a = auto.feed(running, moving || now - gpsMoveAt < 5_000, t != null, t?.totalKm ?: 0.0, now) ?: return
+        if (a.start) {
+            recorder.start(now, dash.snap)
+            trackingOn()
+            dash.notice("Trip avtomatik başladı", Pal.green)
+        } else finishTrip(false, a.endAt)
+    }
+
+    // ---------- Marsrutlar ----------
+    override fun loadRoutes() {
+        val demo = prefs.getString("dev", null) == "demo"
+        store.run {
+            val list = store.list().filter { it.done && it.demo == demo }
+                .mapNotNull { t -> routeCache.getOrPut(t.id) { routeTrip(t, store.load(t.id)) } }
+            val rb = RouteBook(list, store.loadNames())
+            runOnUiThread { dash.routes.book = rb; dash.invalidate() }
+        }
+    }
+
+    override fun rename(fields: List<Triple<String, String, String>>) {
+        val inputs = fields.map { f -> EditText(this).apply { hint = f.first; setText(f.third) } }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            val pad = (20 * resources.displayMetrics.density).toInt()
+            setPadding(pad, 0, pad, 0)
+            for (i in inputs) addView(i)
+        }
+        AlertDialog.Builder(this).setTitle("Ad ver").setView(box)
+            .setPositiveButton("Yadda saxla") { _, _ ->
+                store.saveName(fields.indices.associate { fields[it].second to inputs[it].text.toString().trim() })
+                loadRoutes()
+            }
+            .setNegativeButton("Ləğv et", null).show()
     }
 
     // ---------- Trip ----------
@@ -109,12 +170,12 @@ class MainActivity : Activity(), TripHost {
 
     override fun stopTrip() {
         AlertDialog.Builder(this).setTitle("Trip bitirilsin?")
-            .setPositiveButton("Bitir") { _, _ -> finishTrip(true) }
+            .setPositiveButton("Bitir") { _, _ -> auto.stoppedByUser(); finishTrip(true) }
             .setNegativeButton("Davam et", null).show()
     }
 
-    private fun finishTrip(show: Boolean) {
-        val t = recorder.finish(System.currentTimeMillis()) ?: return
+    private fun finishTrip(show: Boolean, at: Long = System.currentTimeMillis()) {
+        val t = recorder.finish(at) ?: return
         trackingOff()
         dash.trips.list = listOf(t) + dash.trips.list.filter { it.id != t.id }
         loadHealth()
@@ -181,6 +242,7 @@ class MainActivity : Activity(), TripHost {
     @Suppress("OVERRIDE_DEPRECATION", "DEPRECATION")
     override fun onBackPressed() {
         when {
+            dash.screen == 9 -> { dash.screen = 3; dash.invalidate() }
             dash.screen >= 4 -> { dash.screen = if (dash.screen == 6) 1 else 0; dash.invalidate() }
             dash.screen == 3 && dash.trips.detail != null -> { dash.trips.close(); dash.invalidate() }
             recorder.trip != null -> moveTaskToBack(true)   // trip yazilir: tetbiq baglanmir
@@ -194,6 +256,7 @@ class MainActivity : Activity(), TripHost {
 
     private val gps = object : LocationListener {
         override fun onLocationChanged(l: Location) {
+            if (l.hasSpeed() && l.speed > 3f) gpsMoveAt = System.currentTimeMillis()
             if (recorder.trip?.demo == true) return
             recorder.onFix(Fix(System.currentTimeMillis(), l.latitude, l.longitude, l.speed, if (l.hasBearing()) l.bearing else null,
                 if (l.hasAccuracy()) l.accuracy else 99f), System.currentTimeMillis())
@@ -244,12 +307,13 @@ class MainActivity : Activity(), TripHost {
     }
 
     override fun onPause() {
-        prefs.edit().putInt("screen", if (dash.screen == 6) 1 else if (dash.screen >= 4 && dash.screen != 8) 0 else dash.screen).apply()
+        prefs.edit().putInt("screen", if (dash.screen == 6) 1 else if (dash.screen == 9) 3 else if (dash.screen >= 4 && dash.screen != 8) 0 else dash.screen).apply()
         saveBook()
         super.onPause()
     }
 
     override fun onDestroy() {
+        ticker.removeCallbacks(tick)
         source?.stopSource()
         if (gpsOn) getSystemService(LocationManager::class.java)?.removeUpdates(gps)
         TripService.stop(this)
@@ -265,6 +329,8 @@ class MainActivity : Activity(), TripHost {
         recorder.voltOff = if (s.demo) 0.0 else offset()
         s.fix?.let { recorder.onFix(it, now) }
         recorder.onSnap(s, now)
+        val engine = if (s.ecu == Link.OK) s.values["0C"]?.let { it > 400 } else null
+        autoCheck(engine, s.ecu == Link.OK && (s.values["0D"] ?: 0.0) > 5)
         book.counted += kmCounter.feed(s, recorder.trip)
         if (book.counted - savedKm >= 0.2) saveBook()
 

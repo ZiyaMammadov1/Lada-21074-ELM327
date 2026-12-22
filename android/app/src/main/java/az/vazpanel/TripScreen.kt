@@ -31,6 +31,10 @@ interface TripHost {
     fun odoDialog()
     fun serviceDone(id: String)
     fun serviceEdit(id: String?)
+    fun loadRoutes()
+    fun rename(fields: List<Triple<String, String, String>>)
+    fun autoTrip(): Boolean
+    fun toggleAuto()
 }
 
 /** 4-cu sehife: cari trip, tarixce (filtrle) ve secilmis trip-in detallari. Olculer DashView ile eynidir (844x390). */
@@ -87,8 +91,7 @@ class TripScreen(private val d: DashView, private val host: TripHost) {
     fun title(c: Canvas) {
         val t = detail
         if (t == null) {
-            val e = 88f + d.text(c, "Trip", 88f, 40f, 22f, Pal.ink, d.bold)
-            d.text(c, "Gedişlər, sərfiyyat və sürüş xalı", e + 14f, 39f, 11.5f, Pal.muted, d.med)
+            d.text(c, "Trip", 88f, 40f, 22f, Pal.ink, d.bold)
         } else {
             d.text(c, "‹ Geri", 88f, 38f, 13f, Pal.green, d.bold)
             d.text(c, d.fit(t.name + (if (t.demo) " (demo)" else ""), 15f, 420f, d.bold), 142f, 38f, 15f, Pal.ink, d.bold)
@@ -97,7 +100,14 @@ class TripScreen(private val d: DashView, private val host: TripHost) {
 
     fun draw(c: Canvas) {
         hits.clear()
-        if (detail != null) drawDetail(c, detail!!) else { drawCurrent(c); drawList(c) }
+        if (detail != null) drawDetail(c, detail!!) else { drawTop(c); drawCurrent(c); drawList(c) }
+    }
+
+    /** Basliq setrindeki duymeler. */
+    private fun drawTop(c: Canvas) {
+        button(c, 146f, 18f, 262f, 46f, "Marşrutlar ›", Pal.blue) { d.screen = 9; host.loadRoutes() }
+        val on = host.autoTrip()
+        button(c, 270f, 18f, 420f, 46f, if (on) "Avto trip: açıq" else "Avto trip: bağlı", if (on) Pal.green else Pal.muted) { host.toggleAuto() }
     }
 
     private fun button(c: Canvas, l: Float, t: Float, r: Float, b: Float, s: String, col: Int, run: () -> Unit) {

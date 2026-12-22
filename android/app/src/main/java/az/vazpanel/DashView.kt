@@ -33,7 +33,7 @@ class Smooth {
  * 5 Yanacaq serfiyyati (Paneldeki serfiyyat kartindan acilir),
  * 6 Yanacaq qarisigi (Sensorlar sehifesindeki birlesmis kartdan acilir),
  * 7 Bos gedis (Paneldeki dovr sayi gostericisinden acilir),
- * 8 Servis (menyuda).
+ * 8 Servis (menyuda), 9 Marsrutlar (Trip sehifesinden acilir).
  */
 class DashView(
     ctx: Context,
@@ -48,6 +48,7 @@ class DashView(
 
     internal val trips = TripScreen(this, host)
     private val service = ServiceScreen(this, host)
+    internal val routes = RoutesScreen(this, host)
     internal var snap = Snap()
         private set
     private var lastSnapAt = 0L
@@ -241,6 +242,7 @@ class DashView(
             6 -> drawMix(c)
             7 -> drawIdle(c)
             8 -> service.draw(c)
+            9 -> routes.draw(c)
             else -> trips.draw(c)
         }
         drawConsole(c)
@@ -312,7 +314,7 @@ class DashView(
         p.color = Pal.line; c.drawRect(72f, -oy / k - 2f, 73f, H + oy / k + 2f, p)
         for (i in navY.indices) {
             val y = navY[i]
-            val on = i == (if (screen == 8) 4 else if (screen == 6) 1 else if (screen >= 4) 0 else screen)
+            val on = i == (if (screen == 9) 3 else if (screen == 8) 4 else if (screen == 6) 1 else if (screen >= 4) 0 else screen)
             if (on) rr(c, 8f, y, 64f, y + 58f, 13f, withAlpha(Pal.green, 0.13f))
             val col = if (on) Pal.green else Pal.muted
             when (i) {
@@ -358,6 +360,10 @@ class DashView(
                 text(c, "Hava · alovlanma · lyambda · yanacaq korreksiyası", titleEnd + 14f, 39f, 11.5f, Pal.muted, med)
             }
             3 -> trips.title(c)
+            9 -> {
+                text(c, "‹ Geri", 88f, 38f, 13f, Pal.green, bold)
+                text(c, "Marşrutlar", 142f, 38f, 15f, Pal.ink, bold)
+            }
             8 -> {
                 val e = 88f + text(c, "Servis", 88f, 40f, 22f, Pal.ink, bold)
                 text(c, "Yağ, filtr və şam xatırlatmaları", e + 14f, 39f, 11.5f, Pal.muted, med)
@@ -1118,6 +1124,7 @@ class DashView(
     // ================= toxunma =================
     private var toTrips = false
     private var toService = false
+    private var toRoutes = false
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
         val x = (e.x - ox) / k; val y = (e.y - oy) / k
@@ -1128,6 +1135,13 @@ class DashView(
             toService = screen == 8 && x >= 74f && !onCon && !onBtn
             if (toTrips) trips.touch(e.action, x, y)
             if (toService) service.touch(e.action, x, y)
+            toRoutes = screen == 9 && x >= 74f && y >= 56f && !onCon
+            if (toRoutes) routes.touch(e.action, x, y)
+            return true
+        }
+        if (toRoutes) {
+            routes.touch(e.action, x, y)
+            if (e.action == MotionEvent.ACTION_UP) performClick()
             return true
         }
         if (toService) {
@@ -1168,6 +1182,7 @@ class DashView(
         else if (screen == 6 && x in 76f..138f && y in 12f..52f) screen = 1
         else if (screen == 0 && rpmDialR.contains(x, y)) { screen = 7; host.loadHealth() }
         else if (screen == 7 && x in 76f..138f && y in 12f..52f) screen = 0
+        else if (screen == 9 && x in 76f..138f && y in 12f..52f) screen = 3
         else if (screen == 0 && tripBtn.contains(x, y)) { if (host.recorder.trip == null) host.startTrip() else screen = 3 }
         invalidate()
         performClick()

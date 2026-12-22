@@ -1,0 +1,165 @@
+package az.vazpanel
+
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
+import android.view.MotionEvent
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.max
+
+/** 9-cu sehife: marsrut muqayisesi (Trip sehifesinden acilir). */
+class RoutesScreen(private val d: DashView, private val host: TripHost) {
+    var book = RouteBook()
+    private var dirAt = 0
+    private var tab = 0
+    private var kind = 1
+    private var offset = 0
+    private var scroll = 0f; private var maxScroll = 0f
+    private class Hit(val r: RectF, val run: () -> Unit)
+    private val hits = ArrayList<Hit>()
+    private var downY = 0f; private var lastY = 0f; private var moved = false
+    private val gray = Color.rgb(28, 32, 38)
+
+    private fun hit(l: Float, t: Float, r: Float, b: Float, run: () -> Unit) { hits += Hit(RectF(l, t, r, b), run) }
+    private fun min(ms: Double) = "${Math.round(ms / 60_000)} dəq"
+    private fun lit(x: Double, approx: Boolean) = (if (approx) "≈" else "") + String.format(Locale.US, "%.1f L", x)
+
+    private fun chip(c: Canvas, l: Float, y: Float, w: Float, s: String, on: Boolean, run: () -> Unit) {
+        d.rr(c, l, y, l + w, y + 28f, 8f, if (on) withAlpha(Pal.green, 0.2f) else gray)
+        d.text(c, d.fit(s, 11.5f, w - 10f, d.bold), l + w / 2, y + 18.5f, 11.5f, if (on) Pal.green else d.soft, d.bold, Paint.Align.CENTER)
+        hit(l, y - 4f, l + w, y + 32f, run)
+    }
+
+    fun draw(c: Canvas) {
+        hits.clear()
+        val dirs = book.directions
+        val dir = dirs.getOrNull(if (dirs.isEmpty()) 0 else dirAt % dirs.size)
+        if (tab != 1) {
+            chip(c, 84f, 62f, 330f, dir?.let { "${it.name}  (${it.trips.size} gediş)" + if (dirs.size > 1) "  ▸" else "" } ?: "İstiqamət yoxdur", false) {
+                if (dirs.isNotEmpty()) { dirAt = (dirAt + 1) % dirs.size; scroll = 0f }
+            }
+            if (dir != null) chip(c, 420f, 62f, 130f, "Yerləri adlandır", false) {
+                host.rename(listOf(Triple("Başlanğıc yeri", dir.from.key, dir.from.name), Triple("Son yer", dir.to.key, dir.to.name)))
+            }
+        }
+        for ((i, s) in listOf("Yollar", "Hesabat", "Vaxt cədvəli").withIndex())
+            chip(c, 562f + i * 90f, 62f, 86f, s, tab == i) { tab = i; scroll = 0f }
+        d.card(c, 84f, 98f, 832f, 378f)
+        if (book.trips.isEmpty()) {
+            d.text(c, "Marşrut üçün GPS-li gediş hələ yoxdur", 458f, 230f, 14f, Pal.dim, d.med, Paint.Align.CENTER)
+            d.text(c, "Trip yazılarkən GPS açıq olmalıdır", 458f, 252f, 11.5f, Pal.dim, d.reg, Paint.Align.CENTER)
+            return
+        }
+        when (tab) {
+            0 -> variants(c, dir)
+            1 -> report(c)
+            else -> timetable(c, dir)
+        }
+    }
+
+    private fun noDir(c: Canvas) = d.text(c, "Eyni yerlər arasında gediş yoxdur", 458f, 240f, 13f, Pal.dim, d.med, Paint.Align.CENTER)
+
+    /** Tam gorunen setirler; qalani surusdurme ile. */
+    private fun rows(c: Canvas, n: Int, top: Float, bot: Float, h: Float, row: (Int, Float) -> Unit) {
+        maxScroll = max(0f, n * h - (bot - top)); scroll = scroll.coerceIn(0f, maxScroll)
+        for (i in 0 until n) {
+            val y = top + i * h - scroll
+            if (y >= top - 0.5f && y + h <= bot + 0.5f) row(i, y)
+        }
+        if (maxScroll > 0) d.text(c, "↕", 826f, 374f, 10f, Pal.dim, d.reg, Paint.Align.RIGHT)
+    }
+
+    private fun variants(c: Canvas, dir: Direction?) {
+        if (dir == null) { noDir(c); return }
+        val xs = floatArrayOf(100f, 300f, 390f, 490f, 590f, 700f)
+        for ((i, s) in listOf("Yol", "Gediş", "Orta vaxt", "Benzin", "Məsafə", "Dayanma").withIndex()) d.text(c, s, xs[i], 120f, 11f, Pal.muted)
+        val v = dir.variants
+        val fast = v.minOf { it.dur }; val cheap = v.minOf { it.liters }
+        rows(c, v.size, 128f, 356f, 38f) { i, y ->
+            val x = v[i]
+            d.rr(c, 92f, y + 2f, 824f, y + 36f, 8f, gray)
+            val cells = listOf(x.name + "  ›", "${x.trips.size}", min(x.dur), lit(x.liters, x.approx),
+                String.format(Locale.US, "%.1f km", x.km), min(x.idle))
+            for ((j, s) in cells.withIndex()) {
+                val best = v.size > 1 && ((j == 2 && x.dur == fast) || (j == 3 && x.liters == cheap))
+                d.text(c, d.fit(s, 13f, if (j == 0) 190f else 84f, d.bold), xs[j], y + 24f, 13f, if (best) Pal.green else Pal.ink, d.bold)
+            }
+            hit(92f, y, 824f, y + 38f) { host.rename(listOf(Triple("Yolun adı", x.key, x.name))) }
+        }
+        d.text(c, "Yaşıl: ən tez və ən az benzin aparan yol. Adı dəyişmək üçün sətrə toxunun.", 100f, 370f, 10.5f, Pal.dim)
+    }
+
+    private fun report(c: Canvas) {
+        val (from, to) = period(kind, offset, System.currentTimeMillis())
+        for ((i, s) in listOf("Gün", "Həftə", "Ay").withIndex()) chip(c, 94f + i * 66f, 106f, 62f, s, kind == i) { kind = i; offset = 0; scroll = 0f }
+        chip(c, 310f, 106f, 36f, "‹", false) { offset--; scroll = 0f }
+        val day = SimpleDateFormat("dd.MM.yyyy", Locale.US)
+        val title = if (kind == 0) day.format(Date(from)) else "${day.format(Date(from))} – ${day.format(Date(to - 1))}"
+        d.text(c, title, 450f, 125f, 12.5f, Pal.ink, d.bold, Paint.Align.CENTER)
+        chip(c, 554f, 106f, 36f, "›", false) { if (offset < 0) offset++; scroll = 0f }
+        val list = book.trips.filter { it.start >= from && it.start < to }
+        d.text(c, "${list.size} gediş · ${min(list.sumOf { it.dur })} · ${lit(list.sumOf { it.liters }, list.any { it.approx })}",
+            818f, 125f, 11.5f, Pal.muted, d.reg, Paint.Align.RIGHT)
+        val xs = floatArrayOf(100f, 226f, 560f, 640f, 740f)
+        for ((i, s) in listOf("Gün və çıxış", "Marşrut", "Vaxt", "Dayanma", "Benzin").withIndex()) d.text(c, s, xs[i], 154f, 11f, Pal.muted)
+        if (list.isEmpty()) { d.text(c, "Bu dövrdə gediş yoxdur", 458f, 260f, 13f, Pal.dim, d.med, Paint.Align.CENTER); return }
+        val when_ = SimpleDateFormat("dd.MM  HH:mm", Locale.US)
+        rows(c, list.size, 162f, 372f, 30f) { i, y ->
+            val t = list[i]
+            d.rr(c, 92f, y + 2f, 824f, y + 28f, 7f, gray)
+            d.text(c, "${DAYS[weekday(t.start)]} ${when_.format(Date(t.start))}", xs[0], y + 20f, 12f, Pal.ink, d.bold)
+            d.text(c, d.fit(book.label(t), 12f, 322f), xs[1], y + 20f, 12f, d.soft)
+            d.text(c, min(t.dur), xs[2], y + 20f, 12f, Pal.ink, d.bold)
+            d.text(c, min(t.idle), xs[3], y + 20f, 12f, d.soft)
+            d.text(c, lit(t.liters, t.approx), xs[4], y + 20f, 12f, Pal.ink, d.bold)
+        }
+    }
+
+    private fun timetable(c: Canvas, dir: Direction?) {
+        if (dir == null) { noDir(c); return }
+        val all = slots(dir)
+        // en cox gedis olan 8 cixis vaxti
+        val cols = all.groupBy { it.slot }.entries.sortedByDescending { e -> e.value.sumOf { it.count } }.take(8).map { it.key }.sorted()
+        val solid = all.filter { it.count >= MIN_SLOT }
+        val lo = solid.minOfOrNull { it.dur } ?: 0.0; val hi = solid.maxOfOrNull { it.dur } ?: 0.0
+        for ((j, s) in cols.withIndex()) d.text(c, slotName(s), 178f + j * 80f, 116f, 11f, Pal.muted, d.reg, Paint.Align.CENTER)
+        for (day in 0..6) {
+            val y = 122f + day * 27f
+            d.text(c, DAYS[day], 100f, y + 17f, 11.5f, d.soft, d.bold)
+            for ((j, s) in cols.withIndex()) {
+                val x = 140f + j * 80f
+                val cell = all.firstOrNull { it.day == day && it.slot == s }
+                val col = when {
+                    cell == null || cell.count < MIN_SLOT -> Pal.dim
+                    hi - lo < 180_000 -> Pal.green
+                    cell.dur <= lo + (hi - lo) / 3 -> Pal.green
+                    cell.dur >= hi - (hi - lo) / 3 -> Pal.red
+                    else -> Pal.amber
+                }
+                d.rr(c, x, y, x + 76f, y + 24f, 6f, if (cell == null || cell.count < MIN_SLOT) gray else withAlpha(col, 0.2f))
+                if (cell != null) d.text(c, "${Math.round(cell.dur / 60_000)} (${cell.count})", x + 38f, y + 16.5f, 11.5f, col, d.bold, Paint.Align.CENTER)
+            }
+        }
+        val advice = slotAdvice(dir).take(2)
+        if (advice.isEmpty()) d.text(c, "Nəticə üçün eyni gün və vaxtda ən azı 3 gediş lazımdır.", 100f, 334f, 12f, Pal.muted)
+        for ((i, a) in advice.withIndex()) d.text(c, d.fit(a, 12f, 716f, d.med), 100f, 334f + i * 17f, 12f, Pal.ink, d.med)
+        d.text(c, "Dəqiqə (gediş sayı) · yalnız sizin gedişlərinizə əsaslanır, canlı tıxac deyil", 100f, 372f, 10f, Pal.dim)
+    }
+
+    fun touch(action: Int, x: Float, y: Float) {
+        when (action) {
+            MotionEvent.ACTION_DOWN -> { downY = y; lastY = y; moved = false }
+            MotionEvent.ACTION_MOVE -> {
+                if (abs(y - downY) > 6f) moved = true
+                if (moved) scroll = (scroll + lastY - y).coerceIn(0f, maxScroll)
+                lastY = y
+            }
+            MotionEvent.ACTION_UP -> if (!moved) hits.lastOrNull { it.r.contains(x, y) }?.run?.invoke()
+        }
+        d.invalidate()
+    }
+}
