@@ -18,6 +18,9 @@ import android.provider.Settings
 import android.view.View
 import android.view.WindowManager
 import android.widget.Toast
+import android.widget.EditText
+import android.text.InputType
+import java.util.Locale
 import java.io.File
 
 class MainActivity : Activity(), TripHost {
@@ -27,6 +30,10 @@ class MainActivity : Activity(), TripHost {
     private lateinit var store: TripStore
     override lateinit var recorder: TripRecorder
     private var gpsOn = false
+    private val volts = VoltMonitor()
+    private var rawVolt: Double? = null
+    private var engineRan = false
+    private var demoMode = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -38,7 +45,9 @@ class MainActivity : Activity(), TripHost {
         dash = DashView(this, this, onAdapter = { pickDevice() }, onReconnect = { reconnect() }, onClear = {
             toast("Tətbiq yalnız oxuyur: ECU-ya heç nə yazılmır, ona görə xətalar buradan silinmir.")
         })
-        dash.screen = prefs.getInt("screen", 0)
+        recorder.voltOff = prefs.getFloat("vOff", 0f).toDouble()
+        dash.health = healthInfo(dash.health.history)
+        dash.screen = prefs.getInt("screen", 0).coerceIn(0, 3)
         setContentView(dash)
         hideBars()
         recorder.onNotice = { m, good -> dash.notice(m, if (good) Pal.green else Pal.amber) }
@@ -156,6 +165,7 @@ class MainActivity : Activity(), TripHost {
     @Suppress("OVERRIDE_DEPRECATION", "DEPRECATION")
     override fun onBackPressed() {
         when {
+            dash.screen == 4 -> { dash.screen = 0; dash.invalidate() }
             dash.screen == 3 && dash.trips.detail != null -> { dash.trips.close(); dash.invalidate() }
             recorder.trip != null -> moveTaskToBack(true)   // trip yazilir: tetbiq baglanmir
             else -> super.onBackPressed()
@@ -218,7 +228,7 @@ class MainActivity : Activity(), TripHost {
     }
 
     override fun onPause() {
-        prefs.edit().putInt("screen", dash.screen).apply()
+        prefs.edit().putInt("screen", if (dash.screen == 4) 0 else dash.screen).apply()
         super.onPause()
     }
 
@@ -229,11 +239,83 @@ class MainActivity : Activity(), TripHost {
         super.onDestroy()
     }
 
-    private fun render(s: Snap) {
+    private fun render(raw: Snap) {
         val now = System.currentTimeMillis()
+        demoMode = raw.demo
+        rawVolt = if (raw.phone == Link.OK) TripRecorder.voltOf(raw) else null
+        // demo deyerlerine real kalibrleme tetbiq olunmur
+        val s = if (raw.demo) raw else raw.copy(volt = shiftVolt(raw.volt, offset()))
+        recorder.voltOff = if (s.demo) 0.0 else offset()
         s.fix?.let { recorder.onFix(it, now) }
         recorder.onSnap(s, now)
+
+        val v = TripRecorder.voltOf(s)
+        val rpm = if (s.ecu == Link.OK) s.values["0C"] else null
+        if (rpm != null && rpm > 400) engineRan = true
+        // sakit gerginlik yalniz muherrik hele islemeyibse (sonra seth yuku yalniz gosterir)
+        if (!s.demo && !engineRan && rpm != null && rpm < 50 && v != null && now - dash.health.restAt > 60_000) {
+            prefs.edit().putFloat("restV", v.toFloat()).putLong("restAt", now).apply()
+            dash.health = healthInfo(dash.health.history)
+        }
+        when (volts.feed(if (s.phone == Link.OK) v else null, rpm, now)) {
+            VoltAlert.LOW -> dash.notice("Akkumulyator doldurulmur: $v V", Pal.red)
+            VoltAlert.HIGH -> dash.notice("Artıq gərginlik: $v V · rele-regulyatoru yoxlayın", Pal.red)
+            else -> {}
+        }
+        dash.voltAlert = volts.alert
         dash.update(s)
+    }
+
+    // ---------- Generator sagligi ----------
+    private fun offset() = prefs.getFloat("vOff", 0f).toDouble()
+
+    private fun healthInfo(h: VoltHistory) = HealthInfo(h, offset(),
+        if (prefs.contains("restV")) prefs.getFloat("restV", 0f).toDouble() else null, prefs.getLong("restAt", 0))
+
+    /** Bitmis gedislerin tipik gerginliyi bir defe hesablanib yekuna yazilir (vMed: -1 = melumat azdir). */
+    override fun loadHealth() {
+        val demo = prefs.getString("dev", null) == "demo"
+        val off = offset()
+        store.run {
+            val rows = ArrayList<VoltTrip>()
+            for (t in store.list().filter { it.done && it.demo == demo }.sortedBy { it.start }) {
+                if ("vMed" !in t.n) {
+                    t.n["vMed"] = tripVolt(store.load(t.id), t.start.toLong()) ?: -1.0
+                    store.summary(t)
+                }
+                val m = t.n.getValue("vMed")
+                if (m > 0) rows += VoltTrip(t.start.toLong(), if (demo) m else m - (t.n["vOff"] ?: 0.0) + off)
+            }
+            runOnUiThread { dash.health = healthInfo(VoltHistory(rows)); dash.invalidate() }
+        }
+    }
+
+    override fun calibrate() {
+        if (demoMode) { toast("Demo rejimində kalibrləmə olmur: real adapteri qoşun."); return }
+        if (rawVolt == null) { toast("Əvvəlcə adapteri qoşun."); return }
+        val input = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+            hint = "məs. 14.2"
+        }
+        AlertDialog.Builder(this).setTitle("Multimetrlə kalibrləmə")
+            .setMessage("Mühərrik işləyərkən multimetri akkumulyatorun klemmalarına qoyun və göstərdiyi voltu yazın. " +
+                "Adapter hazırda ${String.format(Locale.US, "%.1f", rawVolt)} V göstərir.")
+            .setView(input)
+            .setPositiveButton("Yadda saxla") { _, _ ->
+                val meter = input.text.toString().replace(',', '.').toDoubleOrNull()
+                val off = if (meter != null) rawVolt?.let { voltOffset(it, meter) } else null
+                if (off == null) toast("Rəqəm uyğun deyil: adapterlə fərq 1.5 V-dan çox olmamalıdır.")
+                else setOffset(off)
+            }
+            .setNeutralButton("Sıfırla") { _, _ -> setOffset(0.0) }
+            .setNegativeButton("Ləğv et", null).show()
+    }
+
+    private fun setOffset(off: Double) {
+        prefs.edit().putFloat("vOff", off.toFloat()).apply()
+        recorder.voltOff = off
+        dash.health = healthInfo(dash.health.history)
+        loadHealth()
     }
 
     // ---------- Bluetooth ----------

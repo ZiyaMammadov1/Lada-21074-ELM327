@@ -31,6 +31,8 @@ class ScreenTest {
         override fun loadTrip(id: String, done: (TripLog) -> Unit) = done(parseLog(sink.lines.asSequence()))
         override fun deleteTrip(t: Trip) {}
         override fun askStorage() {}
+        override fun loadHealth() {}
+        override fun calibrate() {}
     }
     private val now = System.currentTimeMillis()
 
@@ -117,6 +119,20 @@ class ScreenTest {
     private fun tap(v: DashView, x: Float, y: Float) {
         for (a in listOf(android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_UP))
             v.onTouchEvent(android.view.MotionEvent.obtain(0, 0, a, x * 2, y * 2, 0))
+    }
+
+    @Test fun generatorPageOpensFromVoltageCardAndGoesBack() {
+        val v = view()
+        v.update(snap(now, 5)); v.conOpen = false; v.screen = 0
+        check("panel", v)
+        tap(v, 740f, 100f)
+        assertEquals(4, v.screen)
+        check("generator bos", v)
+        v.health = HealthInfo(VoltHistory((0..15).map { VoltTrip(it.toLong(), if (it < 13) 14.2 else 13.7) }), -0.4, 12.5, now)
+        v.voltAlert = VoltAlert.HIGH
+        check("generator dolu", v)
+        tap(v, 100f, 32f)
+        assertEquals(0, v.screen)
     }
 
     @Test fun consoleOpensOnEveryPage() {

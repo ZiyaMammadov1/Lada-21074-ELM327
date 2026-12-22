@@ -28,7 +28,8 @@ class Smooth {
 
 /**
  * Butun panel bir View-da cekilir: dizayn olculeri 844x390 vahiddir,
- * ekrana gore miqyaslanir. Ekranlar: 0 Panel, 1 Sensor, 2 Diaqnoz, 3 Trip.
+ * ekrana gore miqyaslanir. Ekranlar: 0 Panel, 1 Sensor, 2 Diaqnoz, 3 Trip,
+ * 4 Generator (menyuda yoxdur, Paneldeki gerginlik kartindan acilir).
  */
 class DashView(
     ctx: Context,
@@ -55,6 +56,11 @@ class DashView(
     private val stft = Smooth(); private val ltft = Smooth(); private val iat = Smooth()
     private val all = listOf(rpm, spd, temp, thr, load, volt, lph, l100, maf, adv, lam1, lam2, stft, ltft, iat)
     private var hasVolt = false
+    private var voltNow: Double? = null
+    internal var health = HealthInfo()
+    internal var voltAlert = VoltAlert.NONE
+    private val genCard = RectF(650f, 62f, 832f, 161f)
+    private val calBtn = RectF(100f, 324f, 328f, 360f)
     private var hasL100 = false
     private var maxSpd = 0f
     private var upBase = -1f
@@ -135,6 +141,7 @@ class DashView(
 
         val vv = s.volt?.let { Regex("[0-9]+(\\.[0-9]+)?").find(it)?.value?.toFloatOrNull() }
         hasVolt = vv != null
+        voltNow = TripRecorder.voltOf(s)?.takeIf { s.phone == Link.OK }
         if (vv != null) volt.set(vv)
 
         val m = v["10"]
@@ -220,6 +227,7 @@ class DashView(
             0 -> drawPanel(c)
             1 -> drawSensors(c)
             2 -> drawDiag(c)
+            4 -> drawGenerator(c)
             else -> trips.draw(c)
         }
         drawConsole(c)
@@ -291,7 +299,7 @@ class DashView(
         p.color = Pal.line; c.drawRect(72f, -oy / k - 2f, 73f, H + oy / k + 2f, p)
         for (i in navY.indices) {
             val y = navY[i]
-            val on = i == screen
+            val on = i == (if (screen == 4) 0 else screen)
             if (on) rr(c, 8f, y, 64f, y + 58f, 13f, withAlpha(Pal.green, 0.13f))
             val col = if (on) Pal.green else Pal.muted
             when (i) {
@@ -336,6 +344,10 @@ class DashView(
                 text(c, "Hava · alovlanma · lyambda · yanacaq korreksiyası", titleEnd + 14f, 39f, 11.5f, Pal.muted, med)
             }
             3 -> trips.title(c)
+            4 -> {
+                text(c, "‹ Geri", 88f, 38f, 13f, Pal.green, bold)
+                text(c, "Generator və akkumulyator", 142f, 38f, 15f, Pal.ink, bold)
+            }
             else -> {
                 titleEnd = 88f + text(c, "Diaqnostika", 88f, 40f, 22f, Pal.ink, bold)
                 val sub = listOf(snap.device, snap.elm, snap.proto).filter { it.isNotBlank() }.joinToString(" · ")
@@ -374,10 +386,6 @@ class DashView(
     private val tempStops = listOf(
         70f to android.graphics.Color.rgb(37, 99, 235), 86f to android.graphics.Color.rgb(125, 211, 252),
         90f to Pal.green, 95f to Pal.green, 100f to Pal.amber, 104f to Pal.red,
-    )
-    private val voltStops = listOf(
-        11.8f to Pal.red, 12.4f to Pal.orange, 13.0f to Pal.yellow, 13.5f to Pal.green,
-        14.6f to Pal.green, 14.9f to Pal.orange, 15.2f to Pal.red,
     )
 
     private inline fun metric(
@@ -502,13 +510,7 @@ class DashView(
 
         // sag sutun
         val rx = 650f
-        val vt = volt.v
-        val vc = if (hasVolt) colorScale(vt, voltStops) else Pal.dim
-        val vf = (vt - 11f) / 4f
-        metric(c, rx, rows[0], cw, ch, vc, "Bort gərginliyi",
-            if (hasVolt) f(vt, 1) else "--", vc, "V", vf, vc) { x, y ->
-            ic.battery(c, x, y, 28f, vf, vc, if (reduce) 1f else Icons.blink(t, 1.2f))
-        }
+        generatorCard(c)
         val lh = lph.v
         metric(c, rx, rows[1], cw, ch, Pal.amber, "Sərfiyyat",
             if (has("10")) f(lh, 2) else "--", if (has("10")) Pal.ink else Pal.dim, "L/saat", lh / 8f, Pal.amber) { x, y ->
@@ -520,6 +522,88 @@ class DashView(
             if (hasL100) l1 / 20f else 0f, Pal.amber) { x, y ->
             ic.pump(c, x, y, 28f, Pal.amber, fr(pPump))
         }
+    }
+
+    // ---------- Generator: Paneldeki xulase karti ----------
+    private fun genStatus() = voltStatus(voltNow, if (snap.ecu == Link.OK) snap.values["0C"] else null, voltAlert, health.history)
+
+    private fun levelCol(level: Int) = when (level) { 0 -> Pal.green; 1 -> Pal.amber; 2 -> Pal.red; else -> Pal.dim }
+
+    private fun generatorCard(c: Canvas) {
+        val s = genStatus()
+        val col = levelCol(s.level)
+        val r = genCard
+        val vf = (volt.v - 11f) / 4f
+        card(c, r.left, r.top, r.right, r.bottom)
+        tile(c, r.left + 14f, r.centerY() - 23f, 46f, col)
+        ic.battery(c, r.left + 37f, r.centerY(), 28f, vf, col, if (reduce) 1f else Icons.blink(t, 1.2f))
+        val x = r.left + 74f
+        text(c, "Generator", x, r.top + 26f, 11.5f, soft, reg)
+        text(c, "›", r.right - 16f, r.top + 27f, 17f, Pal.muted, bold, Paint.Align.RIGHT)
+        val w = text(c, if (hasVolt) f(volt.v, 1) else "--", x, r.top + 58f, 27f, col, bold)
+        text(c, "V", x + w + 5f, r.top + 58f, 11.5f, Pal.muted, reg)
+        text(c, fit(s.short, 11.5f, r.right - 10f - x, bold), x, r.top + 80f, 11.5f, col, bold)
+    }
+
+    // ================= 4. Generator sehifesi =================
+    private fun drawGenerator(c: Canvas) {
+        val s = genStatus()
+        val col = levelCol(s.level)
+        val h = health.history
+
+        card(c, 84f, 62f, 344f, 378f)
+        text(c, "İndi", 100f, 86f, 11.5f, Pal.muted)
+        val w = text(c, voltNow?.let { f(it.toFloat(), 1) } ?: "--", 100f, 128f, 36f, col, bold)
+        text(c, "V", 106f + w, 128f, 13f, Pal.muted)
+        text(c, s.short, 100f, 152f, 13f, col, bold)
+        text(c, "İşə salmazdan əvvəl (sakit)", 100f, 190f, 11f, Pal.muted)
+        val rest = health.restVolt?.let { "${f(it.toFloat(), 1)} V · ${dateLabel(health.restAt)}" } ?: "hələ ölçülməyib"
+        text(c, fit(rest, 13f, 228f, bold), 100f, 209f, 13f, if (health.restVolt != null) Pal.ink else Pal.dim, bold)
+        text(c, "Xəbərdarlıq həddi (30 saniyə)", 100f, 238f, 11f, Pal.muted)
+        text(c, "13.0 V-dan aşağı, 15.0 V-dan yuxarı", 100f, 257f, 12f, Pal.ink, bold)
+        text(c, "Multimetr düzəlişi", 100f, 286f, 11f, Pal.muted)
+        val off = health.offset
+        text(c, if (off == 0.0) "edilməyib" else String.format(Locale.US, "%+.1f V", off), 100f, 305f, 13f, if (off == 0.0) Pal.dim else Pal.green, bold)
+        rr(c, calBtn.left, calBtn.top, calBtn.right, calBtn.bottom, 10f, withAlpha(Pal.green, 0.18f))
+        text(c, "Multimetrlə kalibrlə", calBtn.centerX(), calBtn.centerY() + 5f, 13f, Pal.green, bold, Paint.Align.CENTER)
+
+        card(c, 354f, 62f, 832f, 378f)
+        text(c, "Gedişlər üzrə tipik gərginlik", 372f, 86f, 13.5f, Pal.ink, bold)
+        val base = h.baseline
+        val recent = h.recent
+        val cells = listOf(
+            "Normal səviyyə" to (base?.let { String.format(Locale.US, "%.1f V", it) } ?: "öyrənilir ${h.learned}/${VoltHistory.BASE}"),
+            "Son 3 gediş" to (recent?.let { String.format(Locale.US, "%.1f V", it) } ?: "--"),
+            "Fərq" to (if (base != null && recent != null) String.format(Locale.US, "%+.1f V", recent - base) else "--"),
+        )
+        for ((i, e) in cells.withIndex()) {
+            val x = 372f + i * 152f
+            text(c, e.first, x, 110f, 10.5f, Pal.muted)
+            text(c, e.second, x, 130f, 15f, if (i == 2 && h.dropped) Pal.amber else Pal.ink, bold)
+        }
+        val shown = h.trips.takeLast(20)
+        if (shown.isEmpty()) {
+            text(c, "Hələ uyğun gediş yoxdur", 593f, 222f, 13f, Pal.dim, med, Paint.Align.CENTER)
+            text(c, "Trip yazın: mühərrik ən azı 3 dəqiqə işləməlidir", 593f, 242f, 11f, Pal.dim, reg, Paint.Align.CENTER)
+        } else {
+            val lo = min(12.8, shown.minOf { it.volt } - 0.2)
+            val hi = max(15.0, shown.maxOf { it.volt } + 0.2)
+            fun yOf(v: Double) = (306 - (v - lo) / (hi - lo) * 140).toFloat()
+            fun xOf(i: Int) = if (shown.size == 1) 610f else 412f + 400f * i / (shown.size - 1)
+            text(c, f(hi.toFloat(), 1), 402f, 170f, 10f, Pal.dim, mono, Paint.Align.RIGHT)
+            text(c, f(lo.toFloat(), 1), 402f, 309f, 10f, Pal.dim, mono, Paint.Align.RIGHT)
+            p.style = Paint.Style.FILL
+            if (base != null) {
+                p.color = Pal.muted; c.drawRect(412f, yOf(base), 812f, yOf(base) + 1f, p)
+                p.color = Pal.amber; c.drawRect(412f, yOf(base - VoltHistory.DROP), 812f, yOf(base - VoltHistory.DROP) + 1f, p)
+                text(c, "boz: normal · sarı: diqqət həddi", 812f, 322f, 10f, Pal.dim, reg, Paint.Align.RIGHT)
+            }
+            p.style = Paint.Style.STROKE; p.strokeWidth = 2f; p.color = Pal.green
+            for (i in 1 until shown.size) c.drawLine(xOf(i - 1), yOf(shown[i - 1].volt), xOf(i), yOf(shown[i].volt), p)
+            p.style = Paint.Style.FILL
+            for ((i, t) in shown.withIndex()) c.drawCircle(xOf(i), yOf(t.volt), 3.5f, p)
+        }
+        for ((i, l) in wrap(s.advice, 12f, 444f).withIndex()) text(c, l, 372f, 346f + i * 17f, 12f, col, med)
     }
 
     // ================= 2. Sensorlar =================
@@ -810,6 +894,9 @@ class DashView(
                 hit(cDev) -> { hideAt = 0L; onAdapter() }
             }
         }
+        else if (screen == 0 && genCard.contains(x, y)) { screen = 4; host.loadHealth() }
+        else if (screen == 4 && x in 76f..138f && y in 12f..52f) screen = 0
+        else if (screen == 4 && calBtn.contains(x, y)) host.calibrate()
         else if (screen == 0 && tripBtn.contains(x, y)) { if (host.recorder.trip == null) host.startTrip() else screen = 3 }
         invalidate()
         performClick()

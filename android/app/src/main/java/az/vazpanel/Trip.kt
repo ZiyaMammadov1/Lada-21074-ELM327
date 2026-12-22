@@ -193,13 +193,16 @@ class TripRecorder(private val sink: Sink) {
     private var accEvAt = 0L; private var brkEvAt = 0L
     private var pending = 0.0      // son OBD suretinden beri GPS mesafesi
     private var sampleAt = 0L; private var saveAt = 0L
-    private var hot = false; private var badVolt = false
+    private var hot = false; private var volts = VoltMonitor()
+    /** Cari multimetr duzelisi: trip-e yazilir ki, sonra kalibrleme deyisende kohne gedisler de duzgun hesablansin. */
+    var voltOff = 0.0
     private var dtcs: Set<String> = emptySet()
     private var vals: Map<String, Double> = emptyMap()
 
     fun start(now: Long, s: Snap): Trip {
         val t = Trip(Trip.newId(now))
         t.start = now.toDouble(); t.lastT = t.start; t.demo = s.demo
+        t.n["vOff"] = voltOff
         t.name = tripName(t)
         reset(); trip = t
         linked = s.ecu == Link.OK; lostAt = now
@@ -217,7 +220,7 @@ class TripRecorder(private val sink: Sink) {
 
     private fun reset() {
         spdAt = 0; mafAt = 0; accAt = 0; accEvAt = 0; brkEvAt = 0; pending = 0.0; sampleAt = 0; saveAt = 0
-        fix = null; brg = null; hot = false; badVolt = false; dtcs = emptySet(); vals = emptyMap()
+        fix = null; brg = null; hot = false; volts = VoltMonitor(); dtcs = emptySet(); vals = emptyMap()
     }
 
     /** Ekranda gosterilen canli mesafe (elaqe olmayanda GPS hissesi ile). */
@@ -333,9 +336,10 @@ class TripRecorder(private val sink: Sink) {
             if (hot && tmp < 100) hot = false
         }
         val vt = voltOf(s)
-        if (vt != null && rpm > 400) {
-            if (!badVolt && (vt < 12.4 || vt > 15.0)) { badVolt = true; event(now, Ev.WARN, "Gərginlik normadan kənardır: $vt V") }
-            if (badVolt && vt in 13.0..14.7) badVolt = false
+        when (volts.feed(vt, rpm, now)) {
+            VoltAlert.LOW -> event(now, Ev.WARN, "Akkumulyator doldurulmur: $vt V")
+            VoltAlert.HIGH -> event(now, Ev.WARN, "Artıq gərginlik: $vt V")
+            else -> {}
         }
         val fresh = s.dtcs.toSet() - dtcs
         if (fresh.isNotEmpty()) event(now, Ev.WARN, "Xəta kodu: ${fresh.joinToString(", ")}")

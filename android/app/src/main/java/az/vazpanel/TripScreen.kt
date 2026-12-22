@@ -25,6 +25,8 @@ interface TripHost {
     fun loadTrip(id: String, done: (TripLog) -> Unit)
     fun deleteTrip(t: Trip)
     fun askStorage()
+    fun loadHealth()
+    fun calibrate()
 }
 
 /** 4-cu sehife: cari trip, tarixce (filtrle) ve secilmis trip-in detallari. Olculer DashView ile eynidir (844x390). */
