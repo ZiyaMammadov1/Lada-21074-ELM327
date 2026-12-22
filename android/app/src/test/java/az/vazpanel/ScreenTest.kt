@@ -41,6 +41,12 @@ class ScreenTest {
         override fun rename(fields: List<Triple<String, String, String>>) {}
         override fun autoTrip() = true
         override fun toggleAuto() {}
+        var parked: Park? = null
+        override fun park() = parked
+        override fun parkWhere(): String? = "≈1.4 km, şimal-qərb"
+        override fun openPark() {}
+        override fun sharePark() {}
+        override fun editParkNote() {}
     }
     private val now = System.currentTimeMillis()
 
@@ -219,6 +225,16 @@ class ScreenTest {
         tap(v, 785f, 76f); check("cedvel", v)
         tap(v, 100f, 32f)
         assertEquals(3, v.screen)
+    }
+
+    @Test fun parkingBlockOnTripPage() {
+        val v = view()
+        v.update(snap(now, 5)); v.conOpen = false; v.screen = 3
+        check("yer yoxdur", v)
+        host.parked = Park(40.4, 49.8, now, false, "Yeraltı parkinq, ikinci mərtəbə, lift yanında 14-cü yer")
+        check("yer var", v)
+        host.parked = Park(40.4, 49.8, now, true)
+        check("gps zeif", v)
     }
 
     @Test fun consoleOpensOnEveryPage() {

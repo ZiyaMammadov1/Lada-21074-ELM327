@@ -41,6 +41,8 @@ class MainActivity : Activity(), TripHost {
     private var savedKm = 0.0
     private val auto = AutoTrip()
     private var gpsMoveAt = 0L
+    private var gpsSeenAt = 0L
+    private var parked: Park? = null
     private val routeCache = HashMap<String, RouteTrip?>()
     private val ticker = android.os.Handler(android.os.Looper.getMainLooper())
     private val tick = object : Runnable {
@@ -96,6 +98,50 @@ class MainActivity : Activity(), TripHost {
         } else finishTrip(false, a.endAt)
     }
 
+    // ---------- Masinin yeri ----------
+    private fun remember(p: Park?) {
+        // kohne yarimciq trip daha yeni yeri evez etmir
+        if (p == null || p.at < (parked?.at ?: 0L)) return
+        parked = p
+        store.savePark(p)
+    }
+
+    override fun park() = parked
+
+    @SuppressLint("MissingPermission")
+    override fun parkWhere(): String? {
+        val p = parked ?: return null
+        if (!hasGps()) return null
+        val lm = getSystemService(LocationManager::class.java) ?: return null
+        val here = lm.getProviders(true).mapNotNull { lm.getLastKnownLocation(it) }.maxByOrNull { it.time } ?: return null
+        // cox kohne yer yaniltmasin
+        return if (System.currentTimeMillis() - here.time > 10 * 60_000) null else p.from(here.latitude, here.longitude)
+    }
+
+    override fun openPark() {
+        val p = parked ?: return
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("geo:${p.lat},${p.lon}?q=${p.lat},${p.lon}(${Uri.encode("Maşın")})")))
+        } catch (_: Exception) {
+            try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(p.link))) }
+            catch (_: Exception) { toast("Xəritə tətbiqi tapılmadı.") }
+        }
+    }
+
+    override fun sharePark() {
+        val p = parked ?: return
+        val text = "Maşınım burada: ${p.link}" + if (p.note.isEmpty()) "" else "\n${p.note}"
+        startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), "Yeri göndər"))
+    }
+
+    override fun editParkNote() {
+        val p = parked ?: return
+        val input = EditText(this).apply { hint = "məs. B2 mərtəbə, 14-cü yer"; setText(p.note) }
+        AlertDialog.Builder(this).setTitle("Qeyd").setView(input)
+            .setPositiveButton("Yadda saxla") { _, _ -> remember(p.withNote(input.text.toString().trim())); dash.invalidate() }
+            .setNegativeButton("Ləğv et", null).show()
+    }
+
     // ---------- Marsrutlar ----------
     override fun loadRoutes() {
         val demo = prefs.getString("dev", null) == "demo"
@@ -136,6 +182,7 @@ class MainActivity : Activity(), TripHost {
         store.run {
             val all = try { store.list() } catch (_: Exception) { emptyList() }
             val loaded = store.loadBook()
+            val savedPark = store.loadPark()
             runOnUiThread {
                 if (isDestroyed) return@runOnUiThread
                 val now = System.currentTimeMillis()
@@ -144,12 +191,16 @@ class MainActivity : Activity(), TripHost {
                 for (t in open) {
                     if (t === last && recorder.trip == null && t.demo == isDemo && now - t.lastT < 30 * 60_000) {
                         recorder.resume(t, now); trackingOn()
-                    } else recorder.close(t, t.lastT.toLong())
+                    } else {
+                        recorder.close(t, t.lastT.toLong())
+                        remember(Park.of(t, 0))
+                    }
                 }
                 dash.trips.list = all.filter { it.done }
                 // yuklenene qeder sayilan yol itmesin
                 if (!bookReady) loaded.counted += book.counted
                 book = loaded; bookReady = true; savedKm = book.counted
+                parked = savedPark
                 serviceNotice()
                 loadHealth()
                 dash.invalidate()
@@ -184,6 +235,7 @@ class MainActivity : Activity(), TripHost {
 
     private fun finishTrip(show: Boolean, at: Long = System.currentTimeMillis()) {
         val t = recorder.finish(at) ?: return
+        remember(Park.of(t, gpsSeenAt))
         trackingOff()
         dash.trips.list = listOf(t) + dash.trips.list.filter { it.id != t.id }
         loadHealth()
@@ -264,6 +316,7 @@ class MainActivity : Activity(), TripHost {
 
     private val gps = object : LocationListener {
         override fun onLocationChanged(l: Location) {
+            if (l.hasAccuracy() && l.accuracy <= 30f) gpsSeenAt = System.currentTimeMillis()
             if (l.hasSpeed() && l.speed > 3f) gpsMoveAt = System.currentTimeMillis()
             if (recorder.trip?.demo == true) return
             recorder.onFix(Fix(System.currentTimeMillis(), l.latitude, l.longitude, l.speed, if (l.hasBearing()) l.bearing else null,

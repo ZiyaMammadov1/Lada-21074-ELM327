@@ -35,6 +35,12 @@ interface TripHost {
     fun rename(fields: List<Triple<String, String, String>>)
     fun autoTrip(): Boolean
     fun toggleAuto()
+    fun park(): Park?
+    /** Telefonun son yerinden masina mesafe; bilinmirse null. */
+    fun parkWhere(): String?
+    fun openPark()
+    fun sharePark()
+    fun editParkNote()
 }
 
 /** 4-cu sehife: cari trip, tarixce (filtrle) ve secilmis trip-in detallari. Olculer DashView ile eynidir (844x390). */
@@ -103,6 +109,22 @@ class TripScreen(private val d: DashView, private val host: TripHost) {
         if (detail != null) drawDetail(c, detail!!) else { drawTop(c); drawCurrent(c); drawList(c) }
     }
 
+    private fun drawPark(c: Canvas) {
+        val p = host.park()
+        if (p == null) {
+            d.text(c, "Maşının yeri hələ yazılmayıb", 100f, 296f, 11f, Pal.dim)
+            return
+        }
+        val at = SimpleDateFormat("dd.MM  HH:mm", Locale.US).format(Date(p.at))
+        d.text(c, "Maşın: $at", 100f, 282f, 12.5f, Pal.ink, d.bold)
+        val where = if (p.weak) "GPS zəif idi: girişdən əvvəlki yer" else host.parkWhere()?.let { "Sizdən $it" } ?: "Son GPS nöqtəsi"
+        d.text(c, d.fit(where, 11f, 228f), 100f, 298f, 11f, if (p.weak) Pal.amber else d.soft)
+        button(c, 100f, 305f, 210f, 333f, "Xəritədə aç", Pal.blue) { host.openPark() }
+        button(c, 218f, 305f, 328f, 333f, "Göndər", Pal.purple) { host.sharePark() }
+        d.text(c, d.fit(if (p.note.isEmpty()) "+ Qeyd (mərtəbə, yer) ›" else "Qeyd: ${p.note} ›", 11f, 228f), 100f, 349f, 11f, Pal.green)
+        hit(96f, 336f, 332f, 356f) { host.editParkNote() }
+    }
+
     /** Basliq setrindeki duymeler. */
     private fun drawTop(c: Canvas) {
         button(c, 146f, 18f, 262f, 46f, "Marşrutlar ›", Pal.blue) { d.screen = 9; host.loadRoutes() }
@@ -130,6 +152,7 @@ class TripScreen(private val d: DashView, private val host: TripHost) {
                 d.text(c, d.fit(s, 11.5f, 218f), 114f, 120f + i * 24f, 11.5f, d.soft)
             }
             button(c, 100f, 222f, 328f, 262f, "Trip başlat", Pal.green) { host.startTrip() }
+            drawPark(c)
         } else {
             val link = r.linked
             p.style = Paint.Style.FILL; p.color = if (link) Pal.green else Pal.amber; c.drawCircle(104f, 85f, 4f, p)
@@ -157,8 +180,8 @@ class TripScreen(private val d: DashView, private val host: TripHost) {
         }
         // yaddas yeri
         val pub = host.publicStorage()
-        d.text(c, d.fit(if (pub) "Yaddaş: Documents/VAZPanel/trips" else "Yaddaş: tətbiqin daxili · dəyiş ›", 10.5f, 228f), 100f, 362f, 10.5f, if (pub) Pal.dim else Pal.amber)
-        if (!pub) hit(84f, 346f, 344f, 378f) { host.askStorage() }
+        d.text(c, d.fit(if (pub) "Yaddaş: Documents/VAZPanel/trips" else "Yaddaş: tətbiqin daxili · dəyiş ›", 10.5f, 228f), 100f, 370f, 10.5f, if (pub) Pal.dim else Pal.amber)
+        if (!pub) hit(84f, 358f, 344f, 378f) { host.askStorage() }
     }
 
     private fun clock(ms: Double): String {

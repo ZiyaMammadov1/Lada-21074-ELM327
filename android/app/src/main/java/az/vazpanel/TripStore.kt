@@ -81,12 +81,22 @@ class TripStore(@Volatile var dir: File, private val onError: (String) -> Unit) 
         namesFile().writeText(org.json.JSONObject(m as Map<*, *>).toString())
     }
 
+    private fun parkFile() = File(dir, "park.json")
+
+    /** Yalniz run{} icinden. */
+    fun loadPark(): Park? = try { if (parkFile().exists()) Park.fromJson(parkFile().readText()) else null } catch (_: Exception) { null }
+
+    fun savePark(p: Park) {
+        val js = p.toJson()
+        run { dir.mkdirs(); parkFile().writeText(js) }
+    }
+
     fun delete(id: String) { log(id).delete(); sum(id).delete() }
 
     /** Kohne qovluqdaki trip-leri cari qovluga kocurur; menbe yalniz kocurme alinandan sonra silinir. */
     fun moveFrom(old: File) {
         if (old == dir) return
-        val files = old.listFiles { f -> f.name.startsWith("trip_") || f.name == "service.json" || f.name == "places.json" } ?: return
+        val files = old.listFiles { f -> f.name.startsWith("trip_") || f.name == "service.json" || f.name == "places.json" || f.name == "park.json" } ?: return
         dir.mkdirs()
         for (f in files) {
             val to = File(dir, f.name)
