@@ -27,8 +27,10 @@ fun tripEco(log: TripLog): List<EcoBin> {
             val v = w.map { it.v.getValue("spd") }
             val mean = v.average()
             val gliding = if (closed == null) 0 else w.count { (it.v["thr"] ?: 100.0) <= closed + 3 }
+            // yavas suretlenme de atilir: iki yarinin ortasi ferqlenmemelidir (oynama ise ortada itir)
+            val drift = abs(v.drop(v.size / 2).average() - v.take(v.size / 2).average())
             val bin = ECO_BINS.indexOfLast { mean >= it }
-            if (bin >= 0 && mean < ECO_BINS.last() + 10 && v.all { abs(it - mean) <= ECO_SWING } && gliding <= w.size / 5) {
+            if (bin >= 0 && mean < ECO_BINS.last() + 10 && drift <= 6 && v.all { abs(it - mean) <= ECO_SWING } && gliding <= w.size / 5) {
                 for (i in 1 until w.size) {
                     val dt = (w[i].t - w[i - 1].t).toDouble()
                     km[bin] += (v[i] + v[i - 1]) / 2 * dt / 3.6e6
