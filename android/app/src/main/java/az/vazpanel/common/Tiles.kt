@@ -52,7 +52,7 @@ class TileLoader(private val dir: File, private val ready: () -> Unit) {
         val f = File(dir, "$key.png")
         if (f.exists()) BitmapFactory.decodeFile(f.path)?.let { return it }
         val c = URL("https://tile.openstreetmap.org/$z/$x/$y.png").openConnection() as HttpURLConnection
-        c.setRequestProperty("User-Agent", "VAZPanel/0.31 (Android)")
+        c.setRequestProperty("User-Agent", "VAZPanel/0.32 (Android)")
         c.connectTimeout = 8000; c.readTimeout = 8000
         try {
             if (c.responseCode != 200) return null

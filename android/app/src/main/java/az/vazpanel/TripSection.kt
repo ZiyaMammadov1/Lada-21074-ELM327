@@ -12,18 +12,16 @@ class TripSection(private val d: DashView, private val host: TripHost) {
     private val filter = TripFilter()
     val car = ParkView(d, host)
     val trips = TripsView(d, host, filter, car)
-    val places = PlacesView(d, host)
-    val roads = RoadsView(d, host)
     val analysis: AnalysisView = AnalysisView(d, host, filter, { trips.list }) { t -> select(0); trips.open(t) }
     var tab = 0; private set
-    private val views: List<SectionView> = listOf(trips, places, roads, analysis)
-    private val names = listOf("Gedişlər", "Yerlər", "Yollar", "Analiz")
+    private val views: List<SectionView> = listOf(trips, analysis)
+    private val names = listOf("Gedişlər", "Analiz")
     private val current get() = views[tab]
 
-    /** Yerler, yollar ve cixis saatlarinin ortaq menbeyi. */
+    /** Cixis saatlarinin menbeyi. */
     var book: RouteBook
-        get() = roads.book
-        set(v) { roads.book = v; places.book = v; analysis.book = v }
+        get() = analysis.book
+        set(v) { analysis.book = v }
 
     fun forget() { trips.forget(); analysis.forget() }
 
@@ -51,6 +49,6 @@ class TripSection(private val d: DashView, private val host: TripHost) {
     fun touch(action: Int, x: Float, y: Float) {
         if (action == MotionEvent.ACTION_DOWN) onTabs = y < 56f
         if (!onTabs) { if (tab == 0) trips.route(action, x, y) else current.touch(action, x, y); return }
-        if (action == MotionEvent.ACTION_UP && y < 56f && x >= 84f && x < 500f) select(((x - 84f) / 104f).toInt().coerceIn(0, 3))
+        if (action == MotionEvent.ACTION_UP && y < 56f && x >= 84f && x < 84f + names.size * 104f) select(((x - 84f) / 104f).toInt().coerceIn(0, names.size - 1))
     }
 }

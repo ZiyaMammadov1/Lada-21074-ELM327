@@ -290,7 +290,7 @@ class TripsView(d: DashView, private val host: TripsHost, private val filter: Tr
             val gpsOnly = t.dataMs == 0.0
             val tiles = listOf("Məsafə" to "${n1(t.totalKm)} km", "Müddət" to durLabel(t.durMs)) + (if (gpsOnly) listOf(
                 "Orta sürət" to (if (t.durMs > 60_000) "${(t.totalKm / (t.durMs / 3.6e6)).toInt()} km/s" else "--"),
-                "Probka" to durLabel(flowMs(detailSegs, Flow.JAM).toDouble()),
+                "Probka" to (if (noData(detailSegs)) "məlumat yoxdur" else durLabel(flowMs(detailSegs, Flow.JAM).toDouble())),
             ) else listOf("Benzin" to fuel(t))) + listOf("Adapter qoşulu" to "yolun ${t.coverage}%-i") +
                 (if (gpsOnly) emptyList() else listOf("Xal ›" to (if (t.score > 0) "${n1(t.score)}/10" else "--")))
             var tx = dl + 12f

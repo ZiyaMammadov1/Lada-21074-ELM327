@@ -80,4 +80,7 @@ fun jamSegments(t: Trip, log: TripLog): List<Seg> {
     return out
 }
 
+/** Fasileden basqa hec ne melum deyil: "probka 0" yazmaq olmaz. */
+fun noData(s: List<Seg>) = s.none { it.kind != Flow.PAUSE && it.kind != Flow.UNKNOWN }
+
 fun flowMs(s: List<Seg>, k: Flow) = s.filter { it.kind == k }.sumOf { it.ms }

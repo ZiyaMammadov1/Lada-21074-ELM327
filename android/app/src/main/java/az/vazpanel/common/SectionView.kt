@@ -26,6 +26,10 @@ abstract class SectionView(protected val d: DashView) {
     protected var downY = 0f; private set
     private var lastY = 0f
     private var moved = false
+    private var velocity = 0f          // ata buraxanda davam eden surusme (vahid/san)
+    private var moveAt = 0L
+    private var frameAt = 0L
+    private var clip: RectF? = null
     protected var scroll = 0f
     protected var maxScroll = 0f
     protected val gray = Color.rgb(28, 32, 38)
@@ -33,13 +37,29 @@ abstract class SectionView(protected val d: DashView) {
     /** Bu cekimde xerite gorunub: barmaq onun ustunde xeriteni idare edir. */
     protected var shownMap = false
 
-    fun draw(c: Canvas) { hits.clear(); shownMap = false; content(c) }
+    fun draw(c: Canvas) { hits.clear(); shownMap = false; glide(); content(c) }
+
+    /** Barmaq galxandan sonra siyahi yavas-yavas dayanir. */
+    private fun glide() {
+        if (velocity == 0f) return
+        val now = android.os.SystemClock.uptimeMillis()
+        val dt = ((now - frameAt).coerceIn(0L, 50L)) / 1000f
+        frameAt = now
+        val before = scroll
+        scroll = (scroll + velocity * dt).coerceIn(0f, maxScroll)
+        velocity *= kotlin.math.exp(-dt / 0.33f)
+        if (abs(velocity) < 12f || (dt > 0f && scroll == before)) velocity = 0f else d.postInvalidateOnAnimation()
+    }
     protected abstract fun content(c: Canvas)
     open fun mapAt(x: Float, y: Float): MapPane? = null
     /** Geri duymesi: true = ozu hell etdi. */
     open fun back() = false
 
-    protected fun hit(l: Float, t: Float, r: Float, b: Float, run: () -> Unit) { hits += Hit(RectF(l, t, r, b), run) }
+    protected fun hit(l: Float, t: Float, r: Float, b: Float, run: () -> Unit) {
+        val box = RectF(l, t, r, b)
+        clip?.let { if (!box.intersect(it)) return }   // gorunmeyen hisseye toxunmaq olmur
+        hits += Hit(box, run)
+    }
 
     protected fun chip(c: Canvas, x: Float, y: Float, s: String, on: Boolean, run: () -> Unit): Float {
         val w = d.textW(s, 11f, d.bold) + 16f
@@ -62,12 +82,30 @@ abstract class SectionView(protected val d: DashView) {
         for ((i, a) in list.withIndex()) button(c, l + i * (w + 8f), t, l + i * (w + 8f) + w, t + 30f, a.first, a.second, a.third)
     }
 
-    /** Yalniz tam gorunen setirler cekilir; qalani surusdurme ile. */
-    protected fun rows(c: Canvas, n: Int, top: Float, bot: Float, h: Float, row: (Int, Float) -> Unit) {
-        maxScroll = max(0f, n * h - (bot - top)); scroll = scroll.coerceIn(0f, maxScroll)
+    /** Surusen siyahi: kenardaki setirler yarimciq gorunur, sagda movqe zolagi var. */
+    protected fun rows(c: Canvas, n: Int, top: Float, bot: Float, h: Float, l: Float = 86f, r: Float = 354f, row: (Int, Float) -> Unit) {
+        val all = n * h
+        maxScroll = max(0f, all - (bot - top)); scroll = scroll.coerceIn(0f, maxScroll)
+        val area = RectF(l, top, r, bot)
+        c.save(); c.clipRect(area)
+        clip = area; d.textClip = area
         for (i in 0 until n) {
             val y = top + i * h - scroll
-            if (y >= top - 0.5f && y + h <= bot + 0.5f) row(i, y)
+            if (y + h > top && y < bot) row(i, y)
+        }
+        clip = null; d.textClip = null
+        c.restore()
+        if (maxScroll <= 0f) return
+        // zolaq: siyahinin uzunlugu ve harada oldugumuz
+        val x = r - 4f
+        d.rr(c, x, top, x + 3.5f, bot, 1.75f, Color.rgb(38, 44, 52))
+        val len = max(24f, (bot - top) * (bot - top) / all)
+        val at = top + (bot - top - len) * (scroll / maxScroll)
+        d.rr(c, x, at, x + 3.5f, at + len, 1.75f, Color.rgb(150, 160, 172))
+        // altda daha setir varsa solma
+        if (scroll < maxScroll - 1f) {
+            p.style = Paint.Style.FILL
+            for (i in 0 until 4) { p.color = Color.argb(45 + i * 45, 23, 26, 31); c.drawRect(l, bot - 16f + i * 4f, x - 2f, bot - 12f + i * 4f, p) }
         }
     }
 
@@ -111,14 +149,31 @@ abstract class SectionView(protected val d: DashView) {
     protected open fun drag(dy: Float) { scroll = (scroll + dy).coerceIn(0f, maxScroll) }
 
     fun touch(action: Int, x: Float, y: Float) {
-        if (action == MotionEvent.ACTION_DOWN) { downX = x; downY = y; lastY = y; moved = false }
+        if (action == MotionEvent.ACTION_DOWN) {
+            // surusen siyahiya toxunmaq onu saxlayir, setir secmir
+            val stopping = abs(velocity) > 60f
+            velocity = 0f; downX = x; downY = y; lastY = y; moved = stopping; moveAt = android.os.SystemClock.uptimeMillis()
+        }
         val own = captured(action, x, y)
         if (action == MotionEvent.ACTION_MOVE) {
             if (abs(y - downY) > 6f || abs(x - downX) > 6f) moved = true
-            if (moved && !own) drag(lastY - y)
+            if (moved && !own) {
+                val before = scroll
+                drag(lastY - y)
+                val now = android.os.SystemClock.uptimeMillis()
+                val dt = (now - moveAt).coerceAtLeast(8L) / 1000f
+                velocity = if (scroll == before) 0f else velocity * 0.4f + (scroll - before) / dt * 0.6f
+                moveAt = now
+            }
             lastY = y
         }
         if (action == MotionEvent.ACTION_UP && !moved && !own) hits.lastOrNull { it.r.contains(x, y) }?.run?.invoke()
+        if (action == MotionEvent.ACTION_UP) {
+            // barmaq dayanib sonra galxibsa, davam etmir
+            if (android.os.SystemClock.uptimeMillis() - moveAt > 90L) velocity = 0f
+            velocity = velocity.coerceIn(-2500f, 2500f)
+            frameAt = android.os.SystemClock.uptimeMillis()
+        }
         d.invalidate()
     }
 }

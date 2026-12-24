@@ -2,6 +2,7 @@ package az.vazpanel
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.view.MotionEvent
 import android.graphics.RectF
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -52,15 +53,10 @@ class ScreenTest {
         override fun editParkNote() {}
         override fun editFanTemp() {}
         override fun lastPoint(): Pt? = null
-        override fun addPlace(at: Pt) { added = at }
-        override fun movePlace(key: String, name: String, to: Pt) {}
         override fun setPark(at: Pt) { picked = at }
         override fun parkHere() {}
         override fun tripMenu(t: Trip, previous: Trip?) {}
-        override fun placeMenu(key: String, name: String, move: () -> Unit) {}
-        override fun roadMenu(road: Variant, others: List<Variant>) {}
         override fun parkMenu(pick: () -> Unit) {}
-        var added: Pt? = null
         var picked: Pt? = null
     }
     private val now = System.currentTimeMillis()
@@ -311,27 +307,29 @@ class ScreenTest {
         return RouteBook((0..30).map { RouteTrip("t$it", now - it * 43_200_000L, (30.0 + it % 9) * 60_000, 8.6, 0.9, 240_000.0, it % 4 == 0, path(if (it % 3 == 0) 0.02 else 0.0)) }, names)
     }
 
-    @Test fun placesAndRoadsTabs() {
+    @Test fun analysisGroupsByDayAndScrolls() {
         val v = view()
         v.update(snap(now, 5)); v.conOpen = false; v.screen = 3
-        press(v, "Yerlər"); assertEquals(1, v.section.tab)
-        check("yer yoxdur", v)
-        press(v, "Yollar"); assertEquals(2, v.section.tab)
-        check("yol yoxdur", v)
-        v.section.book = routeBook(mapOf("p:40.4,49.8" to "Mənzil yerləşən bina", "p:40.4,49.9" to "İş yeri, Nizami küçəsi", "v:t30" to "Dairəvi yol"))
-        check("yollar", v)
-        var cur = "Hamısı"
-        for (s in listOf("Adlı", "Adsız", "Son 24 saat", "Gizlədilən", "Hamısı")) {
-            press(v, "Göstər: $cur  ▾"); check("filtr siyahisi", v)
-            press(v, s); check("yol filtri $s", v); cur = s
-        }
-        press(v, "Analiz"); press(v, "Çıxış saatları"); check("cixis saatlari", v)
-        press(v, "Yerlər"); check("yerler", v)
-        press(v, "+ Yer əlavə et")
-        check("yer secimi", v)
-        press(v, "Burada saxla")
-        assertTrue(host.added != null)
+        v.trips.list = (0..30).map { Trip("t$it").apply { start = (now - it * 30_000_000L).toDouble(); end = start + 1_500_000; km = 9.0 } }
+        check("siyahi uzun", v)
+        swipe(v, 220f, 340f, 250f)
+        check("siyahi surusdurulub", v)
+        press(v, "Analiz"); assertEquals(1, v.section.tab)
+        check("gunler", v)
+        swipe(v, 450f, 340f, 200f)
+        check("gunler surusdurulub", v)
+        press(v, "Çıxış saatları"); check("cixis bos", v)
+        v.section.book = routeBook(mapOf("p:40.4,49.8" to "Mənzil yerləşən bina", "p:40.4,49.9" to "İş yeri, Nizami küçəsi"))
+        check("cixis saatlari", v)
+        press(v, "⋯")
         press(v, "Gedişlər"); assertEquals(0, v.section.tab)
+    }
+
+    private fun swipe(v: DashView, x: Float, fromY: Float, toY: Float) {
+        for ((action, y) in listOf(MotionEvent.ACTION_DOWN to fromY, MotionEvent.ACTION_MOVE to toY, MotionEvent.ACTION_UP to toY)) {
+            val e = MotionEvent.obtain(0, 0, action, x * 2, y * 2, 0)
+            v.onTouchEvent(e); e.recycle()
+        }
     }
 
     @Test fun parkingButton() {

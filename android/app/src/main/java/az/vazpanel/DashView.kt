@@ -125,6 +125,8 @@ class DashView(
 
     /** Testler ucun: cekilen her yazinin yeri. */
     internal var probe: ((String, RectF) -> Unit)? = null
+    /** Surusen siyahinin gorunen sahesi: kenarda kesilen yazilar gorunmur. */
+    internal var textClip: RectF? = null
 
     // qosulma konsolu
     internal var conOpen = true
@@ -289,7 +291,9 @@ class DashView(
         val w = tp.measureText(s)
         probe?.let {
             val l = when (al) { Paint.Align.CENTER -> x - w / 2; Paint.Align.RIGHT -> x - w; else -> x }
-            it(s, RectF(l, y - size * 0.72f, l + w, y + size * 0.1f))
+            val box = RectF(l, y - size * 0.72f, l + w, y + size * 0.1f)
+            val clip = textClip
+            if (clip == null || (box.top >= clip.top && box.bottom <= clip.bottom)) it(s, box)
         }
         return w
     }

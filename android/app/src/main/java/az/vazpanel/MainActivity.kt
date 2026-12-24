@@ -247,17 +247,6 @@ class MainActivity : Activity(), TripHost {
         return Pt(l.latitude, l.longitude)
     }
 
-    override fun addPlace(at: Pt) = rename(listOf(Triple("Yerin adı (məsələn: Ev, İş)", placeKey(at), "")))
-
-    override fun movePlace(key: String, name: String, to: Pt) = saveNames(mapOf(key to "", placeKey(to) to name))
-
-    private fun deletePlace(key: String, name: String) {
-        AlertDialog.Builder(this).setTitle("Yer silinsin?")
-            .setMessage("$name\n\nTrip-lər silinmir. Bu nöqtədə gediş varsa, yer adsız görünəcək.")
-            .setPositiveButton("Sil") { _, _ -> saveNames(mapOf(key to "")) }
-            .setNegativeButton("Saxla", null).show()
-    }
-
     private fun menu(title: String, items: List<Pair<String, () -> Unit>>) {
         AlertDialog.Builder(this).setTitle(title)
             .setItems(items.map { it.first }.toTypedArray()) { _, i -> items[i].second(); dash.invalidate() }
@@ -269,21 +258,6 @@ class MainActivity : Activity(), TripHost {
         previous?.let { p -> "Əvvəlki trip ilə birləşdir" to { joinTrips(p, t) } },
         "Sil" to { deleteTrip(t) },
     ))
-
-    override fun placeMenu(key: String, name: String, move: () -> Unit) = menu(name, listOf(
-        "Yerini xəritədə dəyiş" to move,
-        "Sil" to { deletePlace(key, name) },
-    ))
-
-    override fun roadMenu(road: Variant, others: List<Variant>) = menu(road.name, listOfNotNull(
-        if (others.isEmpty()) null else "Başqa yolla birləşdir" to { mergeRoad(road, others) },
-        if (road.parts.isEmpty()) null else "Birləşdirilənləri ayır" to { saveNames(road.parts.associate { RouteBook.mergeKey(it) to "" }) },
-        (if (road.hidden) "Yenidən göstər" else "Gizlət") to { saveNames(mapOf(RouteBook.hideKey(road.key) to if (road.hidden) "" else "1")) },
-    ))
-
-    private fun mergeRoad(road: Variant, others: List<Variant>) {
-        menu("\"${road.name}\" hansı yola qoşulsun?", others.map { o -> "${o.name} · ${o.trips.size} gediş" to { saveNames(mapOf(RouteBook.mergeKey(road.key) to o.key)) } })
-    }
 
     override fun parkMenu(pick: () -> Unit) = menu("Maşının yeri", listOf(
         "Qeyd yaz (mərtəbə, yer)" to { editParkNote() },

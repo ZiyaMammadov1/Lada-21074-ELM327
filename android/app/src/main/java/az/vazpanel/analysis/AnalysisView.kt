@@ -53,7 +53,7 @@ class AnalysisView(d: DashView, private val host: AnalysisHost, private val filt
         val step = listOf(10, 15, 30, 60, 120, 180, 360).firstOrNull { (to - from) / it <= 7 } ?: 360
         val a = (from / step).toInt() * step.toDouble()
         val b = (ceil(to / step) * step).let { if (it <= a) a + step else it }
-        val bx0 = 190f; val bx1 = 730f
+        val bx0 = 180f; val bx1 = 700f
         fun xm(min: Double) = bx0 + ((min - a) / (b - a)).toFloat().coerceIn(0f, 1f) * (bx1 - bx0)
 
         var lx = 96f
@@ -68,27 +68,40 @@ class AnalysisView(d: DashView, private val host: AnalysisHost, private val filt
             ax += step
         }
 
-        rows(c, rows.size, 136f, 372f, 46f) { i, y ->
-            val t = rows[i]
-            val st = t.start.toLong()
-            val m0 = minuteOfDay(st)
-            val day = dateLabel(st).substringBeforeLast(' ')
-            d.text(c, d.fit("$day · ${DAYS[weekday(st)]}", 11.5f, 88f, d.bold), 96f, y + 18f, 11.5f, Pal.ink, d.bold)
-            d.text(c, "${hm(st)}–${hm(max(st, t.end.toLong()))}", 96f, y + 33f, 10.5f, Pal.muted)
-            val list = segsOf(t)
+        // bir gun = bir setir: gunun butun gedisleri oz saatlarinda
+        val days = rows.sortedByDescending { it.start }.groupBy { dateLabel(it.start.toLong()).substringBeforeLast(' ') }.entries.toList()
+        rows(c, days.size, 136f, 372f, 46f, 86f, 828f) { i, y ->
+            val (day, list) = days[i]
+            d.text(c, d.fit("$day · ${DAYS[weekday(list[0].start.toLong())]}", 11.5f, 80f, d.bold), 96f, y + 18f, 11.5f, Pal.ink, d.bold)
+            d.text(c, "${list.size} gediş", 96f, y + 33f, 10.5f, Pal.muted)
             d.rr(c, bx0, y + 9f, bx1, y + 31f, 4f, gray)
-            if (list == null) d.text(c, "Yüklənir…", bx0 + 6f, y + 24f, 10f, Pal.dim) else {
-                p.style = Paint.Style.FILL
-                for (s in list) {
-                    p.color = flowCol(s.kind)
-                    val x0 = xm(m0 + (s.from - st) / 60_000.0)
-                    c.drawRect(x0, y + 9f, max(x0 + 1f, xm(m0 + (s.to - st) / 60_000.0)), y + 31f, p)
+            hit(86f, y, 178f, y + 46f) { open(list.last()) }
+            var jam = 0L; var known = 0; var blind = 0; var loading = false
+            for (t in list) {
+                val st = t.start.toLong()
+                val m0 = minuteOfDay(st)
+                val x0 = xm(m0); val x1 = max(x0 + 2f, xm(m0 + max(0.0, t.end - t.start) / 60_000.0))
+                val s = segsOf(t)
+                if (s == null) { loading = true; p.style = Paint.Style.FILL; p.color = Pal.dim; c.drawRect(x0, y + 9f, x1, y + 31f, p) } else {
+                    p.style = Paint.Style.FILL
+                    for (seg in s) {
+                        p.color = flowCol(seg.kind)
+                        val from0 = xm(m0 + (seg.from - st) / 60_000.0)
+                        c.drawRect(from0, y + 9f, max(from0 + 1f, xm(m0 + (seg.to - st) / 60_000.0)), y + 31f, p)
+                    }
+                    if (noData(s)) blind++ else { known++; jam += flowMs(s, Flow.JAM) }
                 }
-                val jam = flowMs(list, Flow.JAM)
-                d.text(c, "probka ${durLabel(jam.toDouble())}", 820f, y + 33f, 10.5f, if (jam >= 60_000) Pal.red else Pal.green, d.bold, Paint.Align.RIGHT)
+                // barmaq ucun en azi 24 vahid
+                val mid = (x0 + x1) / 2; val half = max(12f, (x1 - x0) / 2)
+                hit(mid - half, y, mid + half, y + 46f) { open(t) }
             }
-            d.text(c, durLabel(t.durMs), 820f, y + 18f, 12f, Pal.ink, d.bold, Paint.Align.RIGHT)
-            hit(86f, y, 830f, y + 46f) { open(t) }
+            d.text(c, durLabel(list.sumOf { it.durMs }), 818f, y + 18f, 12f, Pal.ink, d.bold, Paint.Align.RIGHT)
+            val (label, col) = when {
+                loading -> "Yüklənir…" to Pal.dim
+                known == 0 -> "məlumat yoxdur" to Pal.dim
+                else -> "probka ${durLabel(jam.toDouble())}" + (if (blind > 0) " · natamam" else "") to (if (jam >= 60_000) Pal.red else Pal.green)
+            }
+            d.text(c, d.fit(label, 10.5f, 112f, d.bold), 818f, y + 33f, 10.5f, col, d.bold, Paint.Align.RIGHT)
         }
     }
 
@@ -96,7 +109,14 @@ class AnalysisView(d: DashView, private val host: AnalysisHost, private val filt
         val dirs = book.directions
         if (dirs.isEmpty()) { empty(c, 458f, 230f, "Eyni yerlər arasında gediş yoxdur"); return }
         val dir = dirs[dirAt % dirs.size]
-        chip(c, x, 68f, d.fit(dir.name, 11f, 300f, d.bold) + if (dirs.size > 1) "  ▸" else "", false) { dirAt = (dirAt + 1) % dirs.size }
+        val next = chip(c, x, 68f, d.fit(dir.name, 11f, 300f, d.bold) + if (dirs.size > 1) "  ▸" else "", false) { dirAt = (dirAt + 1) % dirs.size }
+        // yerlere ad vermek (meselen: Ev, Is)
+        chip(c, next, 68f, "⋯", false) {
+            host.rename(listOf(
+                Triple("Haradan (məsələn: Ev)", dir.from.key, if (dir.from.saved) dir.from.name else ""),
+                Triple("Hara (məsələn: İş)", dir.to.key, if (dir.to.saved) dir.to.name else ""),
+            ))
+        }
         val all = slots(dir)
         // en cox gedis olan 8 cixis vaxti
         val cols = all.groupBy { it.slot }.entries.sortedByDescending { e -> e.value.sumOf { it.count } }.take(8).map { it.key }.sorted()
