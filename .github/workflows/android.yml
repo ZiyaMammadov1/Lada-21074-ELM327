@@ -23,8 +23,8 @@ jobs:
         run: |
           set -o pipefail
           run() { gradle testDebugUnitTest assembleDebug --no-daemon 2>&1 | tee build.log; }
-          # test kitabxanasinin yuklenmesi bezen alinmir: yalniz bu halda bir defe tekrar
-          run || { grep -rq "Failed to fetch maven artifact" app/build/test-results && sleep 20 && run; }
+          # test kitabxanasinin yuklenmesi bezen alinmir: yalniz bu halda iki defe tekrar
+          run || { grep -rq "Failed to fetch maven artifact" app/build/test-results && sleep 30 && run; } || { grep -rq "Failed to fetch maven artifact" app/build/test-results && sleep 90 && run; }
       - name: Test sayi
         working-directory: android
         run: echo "::notice::$(grep -rhoE "<testsuite [^>]*" app/build/test-results/testDebugUnitTest | sed -E "s/.*name=\"([^\"]*)\" tests=\"([0-9]*)\" skipped=\"([0-9]*)\" failures=\"([0-9]*)\".*/\1 \2 test, \4 xeta/" | paste -sd ";")"
