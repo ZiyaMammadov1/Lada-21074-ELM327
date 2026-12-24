@@ -171,7 +171,7 @@ class ScreenTest {
         val v = view()
         v.update(snap(now, 5)); v.conOpen = false; v.screen = 3
         val day = java.util.Calendar.getInstance().apply { clear(); set(2026, 11, 23, 8, 0) }.timeInMillis   // cersenbe
-        v.trips.list = (0..9).map { Trip("t$it").apply { name = "x"; start = (day - it * 86_400_000L).toDouble(); end = start + 1_800_000; km = 5.0 } }
+        v.trips.list = (0..3).map { Trip("t$it").apply { name = "x"; start = (day - it * 86_400_000L).toDouble(); end = start + 1_800_000; km = 5.0 } }
         check("siyahi", v)
         tap(v, 454f, 32f)
         assertEquals(true, v.trips.filterOpen)
