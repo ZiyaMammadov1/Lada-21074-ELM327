@@ -165,6 +165,15 @@ class TripsView(d: DashView, private val host: TripsHost, private val filter: Tr
         d.text(c, d.fit("${rows.size} trip · ${n1(rows.sumOf { it.totalKm })} km", 11.5f, 190f, d.bold), 94f, y + 13f, 11.5f, Pal.ink, d.bold)
         d.text(c, d.fit(if (obdKm > 0) "${n1(litres)} L · ${n1(litres / obdKm * 100)} L/100 km" else "benzin məlumatı yoxdur", 10.5f, 196f), 94f, y + 28f, 10.5f, Pal.muted)
         y += 36f
+        var x = 92f
+        for ((i, s) in filter.periods.withIndex()) x = chip(c, x, y, s, filter.period == i) { filter.choose(i); scroll = 0f }
+        y += 29f
+        if (filter.period != 0) {
+            chip(c, 92f, y, "‹", false) { filter.offset--; scroll = 0f }
+            d.text(c, filter.title(), 220f, y + 16f, 12f, Pal.ink, d.bold, Paint.Align.CENTER)
+            chip(c, 326f, y, "›", false) { if (filter.offset < 0) filter.offset++; scroll = 0f }
+            y += 29f
+        }
 
         val pub = host.publicStorage()
         val bot = if (pub) 374f else 358f
