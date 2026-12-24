@@ -82,6 +82,16 @@ class TripScreen(private val d: DashView, private val host: TripHost) {
     private val pane = MapPane(d) { z, x, y -> host.tile(z, x, y) }
     private var shownMap = false
     private var path: List<Pt> = emptyList()
+    // toxunma
+    private class Hit(val r: RectF, val run: () -> Unit)
+    private val hits = ArrayList<Hit>()
+    private var downX = 0f; private var downY = 0f; private var lastY = 0f; private var moved = false
+
+    private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val hms = SimpleDateFormat("HH:mm:ss", Locale.US)
+    private val gray = Color.rgb(28, 32, 38)
+
+    private val cx0 = 96f; private val cx1 = 548f; private val cy0 = 142f; private val cy1 = 262f   // qrafik sahesi
     private val smallMap = RectF(578f, 158f, 824f, 356f)
 
     private fun n1(x: Double) = String.format(Locale.US, "%.1f", x)
