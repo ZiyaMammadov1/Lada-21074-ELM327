@@ -32,7 +32,7 @@ jobs:
         if: failure()
         working-directory: android
         run: |
-          grep -E "^e: |What went wrong|^> " build.log | head -8 | sed "s/^/::error::/" || true
+          grep -E -A2 "^e: |What went wrong" build.log | head -8 | sed "s/^/::error::/" || true
           grep -rhoE "<failure message=\"[^\"]*" app/build/test-results | cut -c1-1500 | head -8 | sed "s/^/::error::/" || true
       - uses: actions/upload-artifact@v4
         with:
