@@ -17,6 +17,8 @@
 
     <application
         android:requestLegacyExternalStorage="true"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher"
         android:label="VAZ Panel"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
         <activity
