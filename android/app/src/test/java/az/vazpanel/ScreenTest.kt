@@ -166,7 +166,7 @@ class ScreenTest {
         v.screen = 3
         v.trips.list = listOf(trip, Trip("trip_b").apply { name = "x"; start = trip.start - 86_400_000; end = start + 3_000_000; km = 12.0 })
         check("siyahi", v)
-        press(v, "Analiz"); assertEquals(3, v.section.tab)
+        press(v, "Analiz"); assertEquals(1, v.section.tab)
         check("muqayise", v)
         press(v, "Çıxış saatları"); check("cixis bos", v)
         press(v, "Probka müqayisəsi")

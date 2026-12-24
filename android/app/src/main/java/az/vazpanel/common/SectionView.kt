@@ -30,6 +30,7 @@ abstract class SectionView(protected val d: DashView) {
     private var moveAt = 0L
     private var frameAt = 0L
     private var clip: RectF? = null
+    private var listArea: RectF? = null
     protected var scroll = 0f
     protected var maxScroll = 0f
     protected val gray = Color.rgb(28, 32, 38)
@@ -88,7 +89,7 @@ abstract class SectionView(protected val d: DashView) {
         maxScroll = max(0f, all - (bot - top)); scroll = scroll.coerceIn(0f, maxScroll)
         val area = RectF(l, top, r, bot)
         c.save(); c.clipRect(area)
-        clip = area; d.textClip = area
+        clip = area; d.textClip = area; listArea = area
         for (i in 0 until n) {
             val y = top + i * h - scroll
             if (y + h > top && y < bot) row(i, y)
@@ -151,7 +152,7 @@ abstract class SectionView(protected val d: DashView) {
     fun touch(action: Int, x: Float, y: Float) {
         if (action == MotionEvent.ACTION_DOWN) {
             // surusen siyahiya toxunmaq onu saxlayir, setir secmir
-            val stopping = abs(velocity) > 60f
+            val stopping = abs(velocity) > 60f && listArea?.contains(x, y) == true   // yuxari duymeler hemise isleyir
             velocity = 0f; downX = x; downY = y; lastY = y; moved = stopping; moveAt = android.os.SystemClock.uptimeMillis()
         }
         val own = captured(action, x, y)
