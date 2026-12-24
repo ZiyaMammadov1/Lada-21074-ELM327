@@ -274,15 +274,63 @@ class MainActivity : Activity(), TripHost {
             .show()
     }
 
+    private var lastPlace: Pt? = null
+
     private fun beginTrip(taxi: Boolean) {
         if (recorder.trip != null) return
+        // yolda dayanib "Bitir" basilibsa: yaxin yerde ve yaxin vaxtda yeni trip evvelkinin davami ola biler
+        val now = System.currentTimeMillis()
+        val here = lastPlace
+        val demo = dash.snap.demo && !taxi
+        val prev = dash.trips.list.filter { it.done && it.taxi == taxi && it.demo == demo && now - it.end < 2 * 3_600_000 && it.lat1 != 0.0 }
+            .maxByOrNull { it.start }
+        if (prev == null || here == null || distKm(here.lat, here.lon, prev.lat1, prev.lon1) > 0.3) { newTrip(taxi); return }
+        AlertDialog.Builder(this).setTitle("Əvvəlki trip davam etsin?")
+            .setMessage("${prev.label}\n\nBu yerdə ${durLabel(now - prev.end)} əvvəl bitib. Davam etsəniz, bir trip olacaq və aradakı vaxt fasilə sayılacaq.")
+            .setPositiveButton("Davam etsin") { _, _ ->
+                if (recorder.trip == null) {
+                    routeCache.remove(prev.id); dash.trips.forget()
+                    recorder.reopen(prev, dash.snap, System.currentTimeMillis())
+                    dash.trips.list = dash.trips.list.filter { it.id != prev.id }
+                    tripStarted("Əvvəlki trip davam edir")
+                }
+            }
+            .setNegativeButton("Yeni trip") { _, _ -> newTrip(taxi) }.show()
+    }
+
+    override fun joinTrips(first: Trip, second: Trip) {
+        AlertDialog.Builder(this).setTitle("İki trip birləşdirilsin?")
+            .setMessage("${first.label}\n+\n${second.label}\n\nAradakı vaxt fasilə sayılacaq. Bunu geri qaytarmaq olmur.")
+            .setPositiveButton("Birləşdir") { _, _ ->
+                val demo = second.demo
+                store.run {
+                    store.merge(first, second)
+                    val list = store.list().filter { it.done && it.demo == demo }
+                    runOnUiThread {
+                        routeCache.remove(first.id); routeCache.remove(second.id); dash.trips.forget()
+                        dash.trips.list = list
+                        dash.trips.close()
+                        list.firstOrNull { it.id == first.id }?.let { dash.trips.open(it) }
+                        loadHealth(); dash.invalidate()
+                    }
+                }
+            }
+            .setNegativeButton("Ləğv et", null).show()
+    }
+
+    private fun newTrip(taxi: Boolean) {
+        if (recorder.trip != null) return
         if (taxi) recorder.startTaxi(System.currentTimeMillis()) else recorder.start(System.currentTimeMillis(), dash.snap)
+        tripStarted(if (taxi) "Taksi gedişi başladı" else "Trip başladı")
+    }
+
+    private fun tripStarted(message: String) {
         trackingOn()
         val need = mutableListOf<String>()
         if (!recorder.trip!!.demo && !hasGps()) need += listOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
         if (Build.VERSION.SDK_INT >= 33) need += Manifest.permission.POST_NOTIFICATIONS
         if (need.isNotEmpty()) requestPermissions(need.toTypedArray(), 2)
-        dash.notice(if (taxi) "Taksi gedişi başladı" else "Trip başladı", Pal.green)
+        dash.notice(message, Pal.green)
     }
 
     override fun stopTrip() {
@@ -379,6 +427,7 @@ class MainActivity : Activity(), TripHost {
     private val gps = object : LocationListener {
         override fun onLocationChanged(l: Location) {
             if (l.hasAccuracy() && l.accuracy <= 30f) gpsSeenAt = System.currentTimeMillis()
+            if (l.accuracy <= 30f) lastPlace = Pt(l.latitude, l.longitude)
             if (l.hasSpeed() && l.accuracy <= 30f) dash.onGps(l.speed * 3.6f)
             if (recorder.trip?.demo == true) return
             recorder.onFix(Fix(System.currentTimeMillis(), l.latitude, l.longitude, l.speed, if (l.hasBearing()) l.bearing else null,

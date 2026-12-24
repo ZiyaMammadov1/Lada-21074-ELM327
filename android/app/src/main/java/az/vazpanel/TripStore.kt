@@ -91,6 +91,16 @@ class TripStore(@Volatile var dir: File, private val onError: (String) -> Unit) 
         run { dir.mkdirs(); parkFile().writeText(js) }
     }
 
+    /** b hissesi a-ya qosulur ve silinir. Yalniz run{} icinden. */
+    fun merge(a: Trip, b: Trip) {
+        val (t, lines) = mergeTrips(a, load(a.id), b, load(b.id))
+        val tmp = File(dir, "${a.id}.tmp")
+        tmp.writeText(lines.joinToString("\n", postfix = "\n"))
+        if (!tmp.renameTo(log(a.id))) { log(a.id).writeText(tmp.readText()); tmp.delete() }
+        write(t.id, t.toJson())
+        delete(b.id)
+    }
+
     fun delete(id: String) { log(id).delete(); sum(id).delete() }
 
     /** Kohne qovluqdaki trip-leri cari qovluga kocurur; menbe yalniz kocurme alinandan sonra silinir. */

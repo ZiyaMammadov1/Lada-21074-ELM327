@@ -36,6 +36,7 @@ interface TripHost {
     fun pauseTrip()
     fun resumeTrip()
     fun renameTrip(t: Trip)
+    fun joinTrips(first: Trip, second: Trip)
     /** Xerite parcasi; null = hele yuklenmeyib ve ya internet yoxdur. */
     fun tile(z: Int, x: Int, y: Int): android.graphics.Bitmap?
     fun park(): Park?
@@ -113,6 +114,9 @@ class TripScreen(private val d: DashView, private val host: TripHost) {
     /** Barmaq xeritenin ustundedirse, surusdurme ve yaxinlasdirma ona gedir. */
     fun mapAt(x: Float, y: Float) = if (shownMap && detail != null && pane.box.contains(x, y)) pane else null
 
+    /** Trip-ler deyisib (birlesdirilib): kohne hesablamalar atilir. */
+    fun forget() { segs.clear(); asked.clear() }
+
     /** Geri duymesi: true = ozu hell etdi. */
     fun back(): Boolean {
         if (filterOpen) { filterOpen = false; d.invalidate(); return true }
@@ -128,7 +132,7 @@ class TripScreen(private val d: DashView, private val host: TripHost) {
             d.text(c, "Trip", 88f, 40f, 22f, Pal.ink, d.bold)
         } else {
             d.text(c, "‹ Geri", 88f, 38f, 13f, Pal.green, d.bold)
-            d.text(c, d.fit(t.label + (if (t.demo) " (demo)" else "") + "  ✎", 15f, 420f, d.bold), 142f, 38f, 15f, Pal.ink, d.bold)
+            d.text(c, d.fit(t.label + (if (t.demo) " (demo)" else "") + "  ✎", 15f, 272f, d.bold), 142f, 38f, 15f, Pal.ink, d.bold)
         }
     }
 
@@ -476,7 +480,9 @@ class TripScreen(private val d: DashView, private val host: TripHost) {
 
     private fun drawDetail(c: Canvas, t: Trip) {
         hit(76f, 12f, 138f, 50f) { close() }
-        hit(140f, 12f, 570f, 50f) { host.renameTrip(t) }
+        hit(140f, 12f, 420f, 50f) { host.renameTrip(t) }
+        val prev = previousOf(t, list)
+        if (prev != null) button(c, 426f, 18f, 548f, 46f, "Birləşdir ↑", Pal.amber) { host.joinTrips(prev, t) }
         if (bigMap && hasRoute) {
             val box = RectF(84f, 62f, 832f, 378f)
             drawMap(c, box)

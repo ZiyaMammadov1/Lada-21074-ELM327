@@ -20,6 +20,8 @@ class RoutesScreen(private val d: DashView, private val host: TripHost) {
     private var shownMap = false
     /** Yerler bolmesinde xeritenin merkezine getirilen yer; -1 = hamisi. */
     private var focus = -1
+    /** Yollar bolmesinde secilen yol. */
+    private var pick = 0
     /** Barmaq xeritenin ustundedirse, surusdurme ve yaxinlasdirma ona gedir. */
     fun mapAt(x: Float, y: Float) = if (shownMap && map.box.contains(x, y)) map else null
     private var kind = 1
@@ -45,13 +47,13 @@ class RoutesScreen(private val d: DashView, private val host: TripHost) {
         shownMap = false
         val dirs = book.directions
         val dir = dirs.getOrNull(if (dirs.isEmpty()) 0 else dirAt % dirs.size)
-        if (tab != 2 && tab != 4) {
+        if (tab != 1 && tab != 3) {
             chip(c, 84f, 62f, 240f, dir?.let { "${it.name}  (${it.trips.size} gediş)" + if (dirs.size > 1) "  ▸" else "" } ?: "İstiqamət yoxdur", false) {
-                if (dirs.isNotEmpty()) { dirAt = (dirAt + 1) % dirs.size; scroll = 0f }
+                if (dirs.isNotEmpty()) { dirAt = (dirAt + 1) % dirs.size; scroll = 0f; pick = 0 }
             }
         }
-        for ((i, s) in listOf("Xəritə", "Yollar", "Hesabat", "Cədvəl", "Yerlər").withIndex())
-            chip(c, 332f + i * 101f, 62f, 96f, s, tab == i) { tab = i; scroll = 0f }
+        for ((i, s) in listOf("Yollar", "Hesabat", "Cədvəl", "Yerlər").withIndex())
+            chip(c, 332f + i * 126f, 62f, 120f, s, tab == i) { tab = i; scroll = 0f }
         d.card(c, 84f, 98f, 832f, 378f)
         if (book.trips.isEmpty()) {
             d.text(c, "Marşrut üçün GPS-li gediş hələ yoxdur", 458f, 230f, 14f, Pal.dim, d.med, Paint.Align.CENTER)
@@ -59,10 +61,9 @@ class RoutesScreen(private val d: DashView, private val host: TripHost) {
             return
         }
         when (tab) {
-            0 -> mapTab(c, dir)
-            1 -> variants(c, dir)
-            2 -> report(c)
-            3 -> timetable(c, dir)
+            0 -> roads(c, dir)
+            1 -> report(c)
+            2 -> timetable(c, dir)
             else -> places(c)
         }
     }
@@ -79,70 +80,44 @@ class RoutesScreen(private val d: DashView, private val host: TripHost) {
         if (maxScroll > 0) d.text(c, "↕", 826f, 374f, 10f, Pal.dim, d.reg, Paint.Align.RIGHT)
     }
 
-    private fun mapTab(c: Canvas, dir: Direction?) {
+    /** Solda yollarin siyahisi, sagda xerite; secilen yol qalin cekilir. */
+    private fun roads(c: Canvas, dir: Direction?) {
         val colors = intArrayOf(Pal.blue, Pal.red, Pal.purple, Pal.orange, Pal.green)
-        // istiqamet yoxdursa, butun gedislerin izi gosterilir
-        val groups: List<Pair<String, List<Pt>>> = dir?.variants?.map { "${it.name} · ${min(it.dur)}" to it.trips.last().path }
-            ?: book.trips.takeLast(5).map { dateLabel(it.start) to it.path }
-        val lines = groups.mapIndexed { i, g -> MapLine(g.second, colors[i % colors.size], 3f) }
+        class Row(val title: String, val line1: String, val line2: String, val path: List<Pt>, val key: String?, val name: String, val best: Boolean)
+        val rowsData = if (dir != null) {
+            val fast = dir.variants.minOf { it.dur }
+            dir.variants.map {
+                Row(it.name, "${min(it.dur)} · dayanma ${min(it.idle)}",
+                    "${it.trips.size} gediş · ${String.format(Locale.US, "%.1f km", it.km)}" + (it.liters?.let { l -> " · ${lit(l, it.approx)}" } ?: ""),
+                    it.trips.last().path, it.key, it.name, dir.variants.size > 1 && it.dur == fast)
+            }
+        } else book.trips.takeLast(5).reversed().map {
+            // istiqamet yoxdursa son gedislerin izi gosterilir
+            Row(dateLabel(it.start), min(it.dur), String.format(Locale.US, "%.1f km", it.km), it.path, null, "", false)
+        }
+        if (pick >= rowsData.size) pick = 0
+        rows(c, rowsData.size, 104f, 372f, 64f) { i, y ->
+            val x = rowsData[i]
+            d.rr(c, 92f, y + 2f, 372f, y + 61f, 9f, if (pick == i) withAlpha(colors[i % colors.size], 0.18f) else gray)
+            d.rr(c, 100f, y + 10f, 106f, y + 53f, 3f, colors[i % colors.size])
+            d.text(c, d.fit(x.title, 13f, 190f, d.bold), 114f, y + 21f, 13f, Pal.ink, d.bold)
+            d.text(c, d.fit(x.line1, 11.5f, 250f, d.bold), 114f, y + 39f, 11.5f, if (x.best) Pal.green else d.soft, d.bold)
+            d.text(c, d.fit(x.line2, 10.5f, 250f), 114f, y + 54f, 10.5f, Pal.muted)
+            hit(92f, y, 372f, y + 64f) { pick = i }
+            if (x.key != null) {
+                d.rr(c, 314f, y + 7f, 366f, y + 29f, 7f, withAlpha(Pal.green, 0.18f))
+                d.text(c, "Ad ver", 340f, y + 22f, 10.5f, Pal.green, d.bold, Paint.Align.CENTER)
+                hit(308f, y, 372f, y + 32f) { pick = i; host.rename(listOf(Triple("Yolun adı", x.key, x.name))) }
+            }
+        }
+        // secilen yol en sonda cekilir ki, ustde qalsin
+        val order = rowsData.indices.sortedBy { if (it == pick) 1 else 0 }
+        val lines = order.map { MapLine(rowsData[it].path, if (it == pick) colors[it % colors.size] else withAlpha(colors[it % colors.size], 0.55f), if (it == pick) 4f else 2f) }
         shownMap = true
-        map.fit(RectF(92f, 106f, 824f, 346f), groups.flatMap { it.second }, "${dir?.name}|${book.trips.size}")
+        map.fit(RectF(380f, 106f, 824f, 370f), rowsData.flatMap { it.path }, "yol|${dir?.name}|${book.trips.size}")
         val ends = dir?.let { listOf(Triple(it.from.at, Color.rgb(22, 140, 70), 6.5f), Triple(it.to.at, Color.BLACK, 6.5f)) } ?: emptyList()
         map.draw(c, lines, ends, dir?.let { listOf(it.from.at to it.from.name, it.to.at to it.to.name) } ?: emptyList())
         map.buttons(c) { l, t, r, b, run -> hit(l, t, r, b, run) }
-        var x = 100f
-        for ((i, g) in groups.take(4).withIndex()) {
-            d.rr(c, x, 358f, x + 10f, 368f, 3f, colors[i % colors.size])
-            x += 15f + d.text(c, d.fit(g.first, 11f, 160f), x + 15f, 367f, 11f, d.soft) + 16f
-        }
-    }
-
-    private fun letter(i: Int) = ('A' + i % 26).toString()
-
-    private fun places(c: Canvas) {
-        val list = book.places
-        if (focus >= list.size) focus = -1
-        d.text(c, "Yer: gedişin başladığı və ya bitdiyi nöqtə", 96f, 116f, 10.5f, Pal.muted)
-        d.text(c, "Yol: iki yer arasında getdiyiniz marşrut", 96f, 130f, 10.5f, Pal.muted)
-        rows(c, list.size, 138f, 372f, 46f) { i, y ->
-            val p = list[i]
-            d.rr(c, 92f, y + 2f, 372f, y + 44f, 9f, if (focus == i) withAlpha(Pal.green, 0.18f) else gray)
-            d.rr(c, 98f, y + 10f, 124f, y + 36f, 13f, withAlpha(Pal.blue, 0.25f))
-            d.text(c, letter(i), 111f, y + 28f, 13f, Pal.blue, d.bold, Paint.Align.CENTER)
-            d.text(c, d.fit(p.name, 13f, 160f, d.bold), 132f, y + 20f, 13f, Pal.ink, d.bold)
-            d.text(c, "${book.visits(p)} dəfə başlayıb/bitib", 132f, y + 36f, 10f, Pal.muted)
-            hit(92f, y, 298f, y + 46f) { focus = if (focus == i) -1 else i }
-            d.rr(c, 300f, y + 9f, 366f, y + 37f, 8f, withAlpha(Pal.green, 0.18f))
-            d.text(c, "Ad ver", 333f, y + 27.5f, 11.5f, Pal.green, d.bold, Paint.Align.CENTER)
-            hit(298f, y, 372f, y + 46f) { focus = i; host.rename(listOf(Triple("Yerin adı (məsələn: Ev, İş)", p.key, p.name))) }
-        }
-        val at = list.getOrNull(focus)?.at
-        // secilmis yer yaxindan gosterilir
-        val area = if (at != null) listOf(Pt(at.lat - 0.004, at.lon - 0.006), Pt(at.lat + 0.004, at.lon + 0.006)) else list.map { it.at }
-        shownMap = true
-        map.fit(RectF(380f, 106f, 824f, 370f), area, "yer|$focus|${list.size}")
-        map.draw(c, emptyList(), list.map { Triple(it.at, Color.rgb(30, 90, 230), 6f) }, list.mapIndexed { i, p -> p.at to "${letter(i)} · ${p.name}" })
-        map.buttons(c) { l, t, r, b, run -> hit(l, t, r, b, run) }
-    }
-
-    private fun variants(c: Canvas, dir: Direction?) {
-        if (dir == null) { noDir(c); return }
-        val xs = floatArrayOf(100f, 300f, 390f, 490f, 590f, 700f)
-        for ((i, s) in listOf("Yol", "Gediş", "Orta vaxt", "Benzin", "Məsafə", "Dayanma").withIndex()) d.text(c, s, xs[i], 120f, 11f, Pal.muted)
-        val v = dir.variants
-        val fast = v.minOf { it.dur }; val cheap = v.mapNotNull { it.liters }.minOrNull()
-        rows(c, v.size, 128f, 356f, 38f) { i, y ->
-            val x = v[i]
-            d.rr(c, 92f, y + 2f, 824f, y + 36f, 8f, gray)
-            val cells = listOf(x.name + "  ›", "${x.trips.size}", min(x.dur), x.liters?.let { lit(it, x.approx) } ?: "--",
-                String.format(Locale.US, "%.1f km", x.km), min(x.idle))
-            for ((j, s) in cells.withIndex()) {
-                val best = v.size > 1 && ((j == 2 && x.dur == fast) || (j == 3 && cheap != null && x.liters == cheap))
-                d.text(c, d.fit(s, 13f, if (j == 0) 190f else 84f, d.bold), xs[j], y + 24f, 13f, if (best) Pal.green else Pal.ink, d.bold)
-            }
-            hit(92f, y, 824f, y + 38f) { host.rename(listOf(Triple("Yolun adı", x.key, x.name))) }
-        }
-        d.text(c, "Yaşıl: ən tez və ən az benzin aparan yol. Adı dəyişmək üçün sətrə toxunun.", 100f, 370f, 10.5f, Pal.dim)
     }
 
     private fun report(c: Canvas) {

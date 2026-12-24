@@ -275,6 +275,17 @@ class TripRecorder(private val sink: Sink) {
         event(now, Ev.APP, "Tətbiq yenidən açıldı, trip davam edir")
     }
 
+    /** Bitmis trip yeniden acilir: bitisden indiye qeder olan vaxt fasiledir. */
+    fun reopen(t: Trip, s: Snap, now: Long) {
+        val was = t.end
+        reset(); trip = t
+        t.done = false; t.end = 0.0; t.score = 0.0
+        sink.line(t.id, eventLine(TripEvent(was.toLong(), Ev.PAUSE, "Fasilə")))
+        t.pauseAt = was
+        lastOk = t.taxi || s.ecu == Link.OK
+        unpause(now)
+    }
+
     private fun reset() {
         spdAt = 0; mafAt = 0; accAt = 0; accEvAt = 0; brkEvAt = 0; pending = 0.0; sampleAt = 0; saveAt = 0; gpsAt = 0
         fix = null; brg = null; hot = false; volts = VoltMonitor(); fan = FanMonitor(); dtcs = emptySet(); vals = emptyMap()
