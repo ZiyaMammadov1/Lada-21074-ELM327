@@ -36,6 +36,7 @@ class ParkTest {
     @Test fun unmeasuredRoadIsEstimatedInTripFuel() {
         val t = Trip("x").apply { km = 5.3; gapKm = 26.1; liters = 0.79 }
         assertTrue(t.estimated)
+        assertEquals(17, t.coverage)
         assertEquals(4.68, t.totalLiters, 0.02)
         assertEquals(0.79, Trip("y").apply { km = 5.3; liters = 0.79 }.totalLiters, 0.001)
     }

@@ -67,7 +67,7 @@ class RoadsView(d: DashView, private val host: RoadsHost) : SectionView(d) {
         d.text(c, d.fit(v.name, 14.5f, 440f, d.bold), 376f, 84f, 14.5f, Pal.ink, d.bold)
         d.text(c, d.fit(sel.dir.name, 11f, 440f), 376f, 99f, 11f, d.soft)
         val stats = listOf("Müddət" to min(v.dur), "Dayanma" to min(v.idle), "Məsafə" to "${n1(v.km)} km",
-            "Benzin" to (v.liters?.let { "${if (v.approx) "≈" else ""}${n1(it)} L · ${n1(it / v.km * 100)} L/100" } ?: "--"))
+            "Benzin" to (v.liters?.let { "${if (v.approx) "≈" else ""}${n1(it)} L" } ?: "--"))
         var sx = 376f
         for ((i, e) in stats.withIndex()) {
             val w = floatArrayOf(78f, 78f, 90f, 200f)[i]

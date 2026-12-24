@@ -60,6 +60,12 @@ class Trip(val id: String) {
     val avg: Double? get() = if (liters > 0.005 && km > 0.3) liters / km * 100 else null
     /** Butun gedisin benzini: adapterin olcmediyi yol eyni serfiyyatla texmin edilir. */
     val totalLiters: Double get() = avg?.let { it * totalKm / 100 } ?: liters
+    /** Yolun nece faizinde adapterden melumat gelib. */
+    val coverage: Int get() = when {
+        dataMs == 0.0 && liters <= 0.005 -> 0
+        totalKm > 0.3 -> Math.round(km / totalKm * 100).toInt().coerceIn(0, 100)
+        else -> 100
+    }
     /** true = benzinin bir hissesi texmindir. */
     val estimated get() = avg != null && gapKm > 0.05
 

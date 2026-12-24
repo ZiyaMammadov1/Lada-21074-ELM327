@@ -139,9 +139,10 @@ class TripsView(d: DashView, private val host: TripsHost, private val filter: Tr
         val kmNow = r.kmNow(now)
         val total = t.avg?.let { it * max(kmNow, t.km) / 100 } ?: t.liters
         val part = t.avg != null && kmNow - t.km > 0.05
+        val share = if (kmNow > 0.3) Math.round(t.km / kmNow * 100).toInt().coerceIn(0, 100) else 100
         val burned = if (t.taxi || t.dataMs == 0.0) "--" else "${if (part) "≈" else ""}${n2(total)} L"
         d.text(c, burned, 94f, 108f, 26f, Pal.ink, d.bold)
-        d.text(c, if (part) "yanan benzin · ${n1(t.km)} km ölçülüb" else "yanan benzin", 96f, 122f, 10f, Pal.muted)
+        d.text(c, if (part) "yanan benzin · məlumat $share%" else "yanan benzin", 96f, 122f, 10f, Pal.muted)
         d.text(c, "${n1(r.kmNow(now))} km", 344f, 100f, 14f, Pal.ink, d.bold, Paint.Align.RIGHT)
         d.text(c, time, 344f, 118f, 12f, d.soft, d.reg, Paint.Align.RIGHT)
         actions(c, 92f, 348f, 128f, listOf(
@@ -166,12 +167,12 @@ class TripsView(d: DashView, private val host: TripsHost, private val filter: Tr
         // cemler: serfiyyat OBD melumati olan gedislerden hesablanir
         val fueled = rows.filter { it.avg != null }
         val litres = fueled.sumOf { it.totalLiters }
-        val obdKm = fueled.sumOf { it.totalKm }
+        val measured = rows.filter { !it.taxi }.let { own -> own.sumOf { it.totalKm }.let { all -> if (all > 0.3) Math.round(own.sumOf { it.km } / all * 100).toInt().coerceIn(0, 100) else 100 } }
         val approx = if (fueled.any { it.estimated }) "≈" else ""
         val n = filter.count
         chip(c, 296f, y + 4f, if (n > 0) "Filtr·$n" else "Filtr", n > 0) { filterOpen = true; parking = false }
         d.text(c, d.fit("${rows.size} trip · ${n1(rows.sumOf { it.totalKm })} km", 11.5f, 190f, d.bold), 94f, y + 13f, 11.5f, Pal.ink, d.bold)
-        d.text(c, d.fit(if (obdKm > 0) "$approx${n1(litres)} L · ${n1(litres / obdKm * 100)} L/100 km" else "benzin məlumatı yoxdur", 10.5f, 196f), 94f, y + 28f, 10.5f, Pal.muted)
+        d.text(c, d.fit(if (fueled.isNotEmpty()) "Benzin $approx${n1(litres)} L · məlumat $measured%" else "benzin məlumatı yoxdur", 10.5f, 196f), 94f, y + 28f, 10.5f, Pal.muted)
         y += 36f
         var x = 92f
         for ((i, s) in filter.periods.withIndex()) x = chip(c, x, y, s, filter.period == i) { filter.choose(i); scroll = 0f }
@@ -199,7 +200,7 @@ class TripsView(d: DashView, private val host: TripsHost, private val filter: Tr
             val sc = scoreCol(t.score)
             d.text(c, if (t.score > 0) n1(t.score) else "--", 330f, ry + 26f, 13f, sc, d.bold, Paint.Align.CENTER)
             d.text(c, d.fit(t.label + (if (t.demo) " (demo)" else ""), 11.5f, 208f, d.bold), 100f, ry + 17f, 11.5f, Pal.ink, d.bold)
-            val use = t.avg?.let { " · ${fuel(t)}" } ?: ""
+            val use = t.avg?.let { " · ${fuel(t)}" + if (t.estimated) " · ${t.coverage}%" else "" } ?: ""
             d.text(c, d.fit("${n1(t.totalKm)} km · ${durLabel(t.durMs)}$use", 10.5f, 208f), 100f, ry + 33f, 10.5f, Pal.muted)
             hit(92f, ry, 348f, ry + 42f) { parking = false; open(t) }
         }
@@ -287,19 +288,19 @@ class TripsView(d: DashView, private val host: TripsHost, private val filter: Tr
         if (!wide) {
             // adaptersiz trip: benzin ve xal evezine GPS-den cixan gostericiler
             val gpsOnly = t.dataMs == 0.0
-            val tiles = listOf("Məsafə" to "${n1(t.totalKm)} km", "Müddət" to durLabel(t.durMs)) + if (gpsOnly) listOf(
+            val tiles = listOf("Məsafə" to "${n1(t.totalKm)} km", "Müddət" to durLabel(t.durMs)) + (if (gpsOnly) listOf(
                 "Orta sürət" to (if (t.durMs > 60_000) "${(t.totalKm / (t.durMs / 3.6e6)).toInt()} km/s" else "--"),
                 "Probka" to durLabel(flowMs(detailSegs, Flow.JAM).toDouble()),
-            ) else listOf(
-                (if (t.estimated) "Benzin · ${n1(t.km)} km ölçülüb" else "Benzin") to (t.avg?.let { "${fuel(t)} · ${n1(it)} L/100" } ?: fuel(t)),
-                "Xal ›" to (if (t.score > 0) "${n1(t.score)}/10" else "--"),
-            )
+            ) else listOf("Benzin" to fuel(t))) + listOf("Adapter qoşulu" to "yolun ${t.coverage}%-i") +
+                (if (gpsOnly) emptyList() else listOf("Xal ›" to (if (t.score > 0) "${n1(t.score)}/10" else "--")))
             var tx = dl + 12f
+            val widths = if (gpsOnly) floatArrayOf(76f, 92f, 82f, 82f, 112f) else floatArrayOf(84f, 104f, 96f, 104f, 60f)
             for ((i, e) in tiles.withIndex()) {
-                val w = floatArrayOf(92f, 112f, 170f, 68f)[i]
-                d.text(c, e.first, tx, 112f, 10f, Pal.muted)
-                d.text(c, d.fit(e.second, 13f, w - 6f, d.bold), tx, 129f, 13f, if (i == 3 && !gpsOnly) scoreCol(t.score) else Pal.ink, d.bold)
-                if (i == 3 && !gpsOnly) hit(tx - 6f, 100f, dr, 136f) { scoreOpen = !scoreOpen }
+                val w = widths[i]
+                val isScore = !gpsOnly && i == 4
+                d.text(c, d.fit(e.first, 10f, w - 4f), tx, 112f, 10f, Pal.muted)
+                d.text(c, d.fit(e.second, 13f, w - 6f, d.bold), tx, 129f, 13f, if (isScore) scoreCol(t.score) else Pal.ink, d.bold)
+                if (isScore) hit(tx - 6f, 100f, dr, 136f) { scoreOpen = !scoreOpen }
                 tx += w
             }
         }
