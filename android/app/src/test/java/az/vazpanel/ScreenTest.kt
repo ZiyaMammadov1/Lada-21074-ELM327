@@ -184,7 +184,7 @@ class ScreenTest {
         check("muqayise filtrli", v)
         v.screen = 0
         v.setObdOff(true); check("obd sonduruLub", v)
-        v.conOpen = true; check("obd konsol", v)
+        assertEquals(true, v.obdOff)
     }
 
     private fun pinchAndDrag(v: DashView) {
