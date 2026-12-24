@@ -31,6 +31,7 @@ fun mergeTrips(a: Trip, la: TripLog, b: Trip, lb: TripLog): Pair<Trip, List<Stri
     for (e in la.events) if (e.type != Ev.END) rows += e.t to eventLine(e)
     rows += a.end.toLong() to eventLine(TripEvent(a.end.toLong(), Ev.PAUSE, "Fasilə"))
     rows += b.start.toLong() to eventLine(TripEvent(b.start.toLong(), Ev.PLAY, "Davam edildi"))
+    rows += b.start.toLong() to sampleLine(b.start.toLong(), mapOf("km" to a.totalKm, "l" to a.liters))
     // ikinci hissenin mesafe ve yanacaq saygaci sifirdan baslayir: birincinin ustune gelir
     for (s in lb.samples) {
         val v = HashMap(s.v)

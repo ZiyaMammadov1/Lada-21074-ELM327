@@ -115,7 +115,7 @@ class MergeTest {
             override fun line(id: String, line: String) {}
             override fun summary(t: Trip) {}
         })
-        r.start(t0, Snap())
+        r.startTaxi(t0)
         val t = r.finish(min(10))!!
         r.reopen(t, Snap(), min(25))
         assertTrue(!t.done && !t.paused)
