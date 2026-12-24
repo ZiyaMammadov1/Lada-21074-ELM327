@@ -42,6 +42,9 @@ class MapPane(private val d: DashView, private val tile: (Int, Int, Int) -> andr
 
     fun reset() { key = "" }
 
+    /** Xeritenin ortasindaki noqte (yer secmek ucun). */
+    fun center() = Pt(Math.toDegrees(kotlin.math.atan(kotlin.math.sinh(Math.PI * (1 - cy / 128.0)))), cx / 256.0 * 360 - 180)
+
     private fun limit(v: Double) = v.coerceIn(K * 16, K * (1 shl 19))
 
     fun pan(dx: Float, dy: Float) { cx -= dx / s; cy -= dy / s }

@@ -49,9 +49,9 @@ class DashView(
     private val H = 390f
     var screen = 0
 
-    internal val trips = TripScreen(this, host)
+    internal val section = TripSection(this, host)
+    internal val trips get() = section.trips
     private val service = ServiceScreen(this, host)
-    internal val routes = RoutesScreen(this, host)
     internal var snap = Snap()
         private set
     private var lastSnapAt = 0L
@@ -272,10 +272,9 @@ class DashView(
             6 -> drawMix(c)
             7 -> drawIdle(c)
             8 -> service.draw(c)
-            9 -> routes.draw(c)
             10 -> drawEco(c)
             11 -> drawThermo(c)
-            else -> trips.draw(c)
+            else -> section.draw(c)
         }
         drawConsole(c)
         drawNotice(c)
@@ -346,7 +345,7 @@ class DashView(
         p.color = Pal.line; c.drawRect(72f, -oy / k - 2f, 73f, H + oy / k + 2f, p)
         for (i in navY.indices) {
             val y = navY[i]
-            val on = i == (if (screen == 9) 3 else if (screen == 8) 4 else if (screen == 6) 1 else if (screen >= 4) 0 else screen)
+            val on = i == (if (screen == 8) 4 else if (screen == 6) 1 else if (screen >= 4) 0 else screen)
             if (on) rr(c, 8f, y, 64f, y + 58f, 13f, withAlpha(Pal.green, 0.13f))
             val col = if (on) Pal.green else Pal.muted
             when (i) {
@@ -391,11 +390,7 @@ class DashView(
                 titleEnd = 88f + text(c, "Sensorlar", 88f, 40f, 22f, Pal.ink, bold)
                 text(c, "Hava · alovlanma · lyambda · yanacaq korreksiyası", titleEnd + 14f, 39f, 11.5f, Pal.muted, med)
             }
-            3 -> trips.title(c)
-            9 -> {
-                text(c, "‹ Geri", 88f, 38f, 13f, Pal.green, bold)
-                text(c, "Marşrutlar", 142f, 38f, 15f, Pal.ink, bold)
-            }
+            3 -> section.title(c)
             10 -> {
                 text(c, "‹ Geri", 88f, 38f, 13f, Pal.green, bold)
                 text(c, "Qənaətli sürət", 142f, 38f, 15f, Pal.ink, bold)
@@ -431,7 +426,7 @@ class DashView(
             }
         }
         // sag terefde duyme
-        val label = if (screen == 2) "Xətaları sil" else if (screen == 3 && trips.detail != null) "Trip-i sil" else if (screen == 8) "Odometr yaz" else "Adapter"
+        val label = if (screen == 2) "Xətaları sil" else if (screen == 8) "Odometr yaz" else "Adapter"
         val bw = textW(label, 13f, bold) + 30f
         btn.set(832f - bw, 16f, 832f, 48f)
         rr(c, btn.left, btn.top, btn.right, btn.bottom, 10f, android.graphics.Color.rgb(28, 32, 38))
@@ -1267,7 +1262,6 @@ class DashView(
     // ================= toxunma =================
     private var toTrips = false
     private var toService = false
-    private var toRoutes = false
     private var map: MapPane? = null
     private var mapX = 0f; private var mapY = 0f
     private var pinch = 0f; private var pinched = false
@@ -1275,7 +1269,7 @@ class DashView(
     /** Xeritede: bir barmaq surusdurur, iki barmaq yaxinlasdirir. true = hadise istifade olundu. */
     private fun mapGesture(e: MotionEvent, x: Float, y: Float): Boolean {
         if (e.actionMasked == MotionEvent.ACTION_DOWN) {
-            map = if (conX > 0.5f && x >= 350f) null else if (screen == 3) trips.mapAt(x, y) else if (screen == 9) routes.mapAt(x, y) else null
+            map = if (conX > 0.5f && x >= 350f) null else if (screen == 3) section.mapAt(x, y) else null
             mapX = x; mapY = y; pinch = 0f; pinched = false
             return false
         }
@@ -1311,15 +1305,8 @@ class DashView(
         if (e.action == MotionEvent.ACTION_DOWN) {
             toTrips = screen == 3 && x >= 74f && !onCon && !onBtn
             toService = screen == 8 && x >= 74f && !onCon && !onBtn
-            if (toTrips) trips.touch(e.action, x, y)
+            if (toTrips) section.touch(e.action, x, y)
             if (toService) service.touch(e.action, x, y)
-            toRoutes = screen == 9 && x >= 74f && y >= 56f && !onCon
-            if (toRoutes) routes.touch(e.action, x, y)
-            return true
-        }
-        if (toRoutes) {
-            routes.touch(e.action, x, y)
-            if (e.action == MotionEvent.ACTION_UP) performClick()
             return true
         }
         if (toService) {
@@ -1328,18 +1315,16 @@ class DashView(
             return true
         }
         if (toTrips) {
-            trips.touch(e.action, x, y)
+            section.touch(e.action, x, y)
             if (e.action == MotionEvent.ACTION_UP) performClick()
             return true
         }
         if (e.action != MotionEvent.ACTION_UP) return super.onTouchEvent(e)
         if (x < 72f) {
-            for (i in navY.indices) if (y >= navY[i] - 4f && y <= navY[i] + 62f) { screen = if (i == 4) 8 else i; invalidate() }
+            for (i in navY.indices) if (y >= navY[i] - 4f && y <= navY[i] + 62f) { screen = if (i == 4) 8 else i; if (screen == 3) host.loadRoutes(); invalidate() }
         } else if (onBtn) {
             // Adapter: konsolu (yeniden) acir; Diaqnozda: Xetalari sil
-            val open = trips.detail
             if (screen == 2) onClear()
-            else if (screen == 3 && open != null) host.deleteTrip(open)
             else if (screen == 8) host.odoDialog()
             else { conOpen = true; hideAt = if (snap.conState == 2) -1L else 0L }
         } else if (onCon) {
@@ -1361,7 +1346,6 @@ class DashView(
         else if (screen == 6 && x in 76f..138f && y in 12f..52f) screen = 1
         else if (screen == 0 && rpmDialR.contains(x, y)) { screen = 7; host.loadHealth() }
         else if (screen == 7 && x in 76f..138f && y in 12f..52f) screen = 0
-        else if (screen == 9 && x in 76f..138f && y in 12f..52f) screen = 3
         else if (screen == 0 && spdDialR.contains(x, y)) { screen = 10; host.loadHealth() }
         else if (screen == 10 && x in 76f..138f && y in 12f..52f) screen = 0
         else if (screen == 0 && tempCardR.contains(x, y)) { screen = 11; host.loadHealth() }

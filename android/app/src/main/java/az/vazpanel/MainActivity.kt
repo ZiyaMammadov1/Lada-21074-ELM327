@@ -169,7 +169,7 @@ class MainActivity : Activity(), TripHost {
         if (p == null) store.clearPark() else store.savePark(p)
     }
 
-    override fun park() = parked
+    override fun park() = parked?.takeIf { !it.cleared }
 
     @SuppressLint("MissingPermission")
     override fun parkWhere(): String? {
@@ -212,7 +212,7 @@ class MainActivity : Activity(), TripHost {
             val list = store.list().filter { it.done && it.demo == demo }
                 .mapNotNull { t -> routeCache.getOrPut(t.id) { routeTrip(t, store.load(t.id)) } }
             val rb = RouteBook(list, store.loadNames())
-            runOnUiThread { dash.routes.book = rb; dash.invalidate() }
+            runOnUiThread { dash.section.book = rb; dash.invalidate() }
         }
     }
 
@@ -230,6 +230,78 @@ class MainActivity : Activity(), TripHost {
                 loadRoutes()
             }
             .setNegativeButton("Ləğv et", null).show()
+    }
+
+    // ---------- Yerler ve yollar ----------
+    private fun saveNames(changes: Map<String, String>) {
+        store.saveName(changes)
+        loadRoutes()
+    }
+
+    @SuppressLint("MissingPermission")
+    override fun lastPoint(): Pt? {
+        lastPlace?.let { return it }
+        if (!hasGps()) return null
+        val lm = getSystemService(LocationManager::class.java) ?: return null
+        val l = lm.getProviders(true).mapNotNull { lm.getLastKnownLocation(it) }.maxByOrNull { it.time } ?: return null
+        return Pt(l.latitude, l.longitude)
+    }
+
+    override fun addPlace(at: Pt) = rename(listOf(Triple("Yerin adı (məsələn: Ev, İş)", placeKey(at), "")))
+
+    override fun movePlace(key: String, name: String, to: Pt) = saveNames(mapOf(key to "", placeKey(to) to name))
+
+    override fun deletePlace(key: String, name: String) {
+        AlertDialog.Builder(this).setTitle("Yer silinsin?")
+            .setMessage("$name\n\nTrip-lər silinmir. Bu nöqtədə gediş varsa, yer adsız görünəcək.")
+            .setPositiveButton("Sil") { _, _ -> saveNames(mapOf(key to "")) }
+            .setNegativeButton("Saxla", null).show()
+    }
+
+    override fun mergeRoad(road: Variant, others: List<Variant>) {
+        AlertDialog.Builder(this).setTitle("\"${road.name}\" hansı yola qoşulsun?")
+            .setItems(others.map { "${it.name} · ${it.trips.size} gediş" }.toTypedArray()) { _, i ->
+                saveNames(mapOf(RouteBook.mergeKey(road.key) to others[i].key))
+            }
+            .setNegativeButton("Ləğv et", null).show()
+    }
+
+    override fun splitRoad(road: Variant) = saveNames(road.parts.associate { RouteBook.mergeKey(it) to "" })
+
+    override fun hideRoad(key: String, hidden: Boolean) = saveNames(mapOf(RouteBook.hideKey(key) to if (hidden) "1" else ""))
+
+    // ---------- Masinin yeri (istifadeci emeliyyatlari) ----------
+    private fun replacePark(p: Park) {
+        parked = p
+        store.savePark(p)
+        dash.invalidate()
+    }
+
+    override fun setPark(at: Pt) {
+        val old = park()
+        replacePark(Park(at.lat, at.lon, old?.at ?: System.currentTimeMillis(), false, old?.note ?: "", manual = true))
+    }
+
+    override fun parkHere() {
+        val at = if (System.currentTimeMillis() - gpsSeenAt > 2 * 60_000) freshPoint() else lastPlace
+        if (at == null) { toast("GPS siqnalı yoxdur. Xəritədən seçin."); return }
+        replacePark(Park(at.lat, at.lon, System.currentTimeMillis(), false, manual = true))
+    }
+
+    /** Izleme sonulu olanda sistemin son 2 deqiqede aldigi deqiq yer. */
+    @SuppressLint("MissingPermission")
+    private fun freshPoint(): Pt? {
+        if (!hasGps()) return null
+        val lm = getSystemService(LocationManager::class.java) ?: return null
+        val l = lm.getProviders(true).mapNotNull { lm.getLastKnownLocation(it) }
+            .filter { System.currentTimeMillis() - it.time < 2 * 60_000 && it.accuracy <= 50f }.maxByOrNull { it.time } ?: return null
+        return Pt(l.latitude, l.longitude)
+    }
+
+    override fun deletePark() {
+        AlertDialog.Builder(this).setTitle("Maşının yeri silinsin?")
+            .setPositiveButton("Sil") { _, _ -> replacePark(Park(0.0, 0.0, System.currentTimeMillis(), false, manual = true, cleared = true)) }
+            .setNegativeButton("Saxla", null).show()
     }
 
     // ---------- Trip ----------
@@ -282,6 +354,7 @@ class MainActivity : Activity(), TripHost {
     }
 
     private var lastPlace: Pt? = null
+    private var gpsSeenAt = 0L
 
     private fun beginTrip(taxi: Boolean) {
         if (recorder.trip != null) return
@@ -376,7 +449,7 @@ class MainActivity : Activity(), TripHost {
                 store.run {
                     store.delete(t.id)
                     val left = store.list()
-                    runOnUiThread { syncPark(left); dash.invalidate() }
+                    runOnUiThread { routeCache.remove(t.id); syncPark(left); loadRoutes(); dash.invalidate() }
                 }
                 loadHealth()
                 dash.trips.list = dash.trips.list.filter { it.id != t.id }
@@ -425,9 +498,8 @@ class MainActivity : Activity(), TripHost {
     @Suppress("OVERRIDE_DEPRECATION", "DEPRECATION")
     override fun onBackPressed() {
         when {
-            dash.screen == 9 -> { dash.screen = 3; dash.invalidate() }
             dash.screen >= 4 -> { dash.screen = if (dash.screen == 6) 1 else 0; dash.invalidate() }
-            dash.screen == 3 && dash.trips.back() -> {}
+            dash.screen == 3 && dash.section.back() -> {}
             recorder.trip != null -> moveTaskToBack(true)   // trip yazilir: tetbiq baglanmir
             else -> super.onBackPressed()
         }
@@ -439,7 +511,7 @@ class MainActivity : Activity(), TripHost {
 
     private val gps = object : LocationListener {
         override fun onLocationChanged(l: Location) {
-            if (l.accuracy <= 30f) lastPlace = Pt(l.latitude, l.longitude)
+            if (l.accuracy <= 30f) { lastPlace = Pt(l.latitude, l.longitude); gpsSeenAt = System.currentTimeMillis() }
             if (l.hasSpeed() && l.accuracy <= 30f) dash.onGps(l.speed * 3.6f)
             if (recorder.trip?.demo == true) return
             recorder.onFix(Fix(System.currentTimeMillis(), l.latitude, l.longitude, l.speed, if (l.hasBearing()) l.bearing else null,
@@ -513,7 +585,7 @@ class MainActivity : Activity(), TripHost {
     }
 
     override fun onPause() {
-        prefs.edit().putInt("screen", if (dash.screen == 6) 1 else if (dash.screen == 9) 3 else if (dash.screen >= 4 && dash.screen != 8) 0 else dash.screen).apply()
+        prefs.edit().putInt("screen", if (dash.screen == 6) 1 else if (dash.screen >= 4 && dash.screen != 8) 0 else dash.screen).apply()
         saveBook()
         resumed = false
         if (recorder.trip == null) gpsOff()

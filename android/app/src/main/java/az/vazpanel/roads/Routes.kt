@@ -32,8 +32,10 @@ fun samePath(a: List<Pt>, b: List<Pt>) = minOf(covers(a, b), covers(b, a)) >= 0.
 
 fun placeKey(p: Pt) = "p:${p.lat},${p.lon}"
 
-class Place(val at: Pt, val name: String, val key: String)
-class Variant(val name: String, val key: String, val trips: List<RouteTrip>) {
+/** saved: istifadeci ad verib saxlayib; yoxsa yalniz gedislerden cixarilib. */
+class Place(val at: Pt, val name: String, val key: String, val saved: Boolean = false)
+/** parts: bu yola birlesdirilmis diger yollarin acarlari. */
+class Variant(val name: String, val key: String, val trips: List<RouteTrip>, val hidden: Boolean = false, val parts: List<String> = emptyList()) {
     val dur = trips.map { it.dur }.average()
     /** null = bu yolda oz masinla gedis yoxdur. */
     val liters: Double? = trips.filter { !it.taxi && it.liters > 0.005 }.let { own -> if (own.isEmpty()) null else own.map { it.liters }.average() }
@@ -86,37 +88,52 @@ fun period(kind: Int, offset: Int, now: Long): Pair<Long, Long> {
     return from to c.timeInMillis
 }
 
-/** names: istifadecinin verdiyi adlar ("p:lat,lon" yerler, "v:tripId" yollar). */
+/**
+ * names: istifadecinin yazdiqlari. "p:lat,lon" yer adi, "v:tripId" yol adi,
+ * "h:tripId" gizledilen yol, "m:tripId" = "v:hedef" birlesdirilen yol.
+ */
 class RouteBook(list: List<RouteTrip> = emptyList(), private val names: Map<String, String> = emptyMap()) {
     val trips = list.sortedBy { it.start }
     val places = ArrayList<Place>()
 
-    private fun place(p: Pt): Place = places.firstOrNull { d(it.at, p) <= 0.3 } ?: run {
-        val saved = names.entries.firstOrNull { (k, _) ->
-            k.startsWith("p:") && k.substring(2).split(",").let { d(Pt(it[0].toDouble(), it[1].toDouble()), p) <= 0.3 }
+    init {
+        // saxlanmis yerler gedis olmasa da gorunur
+        for ((k, v) in names.entries.sortedBy { it.key }) if (k.startsWith("p:")) {
+            val at = k.substring(2).split(",").let { Pt(it[0].toDouble(), it[1].toDouble()) }
+            places += Place(at, v, k, true)
         }
-        Place(p, saved?.value ?: "Yer ${'A' + places.size % 26}", saved?.key ?: placeKey(p)).also { places += it }
     }
+
+    private fun place(p: Pt): Place = places.filter { d(it.at, p) <= 0.3 }.minByOrNull { d(it.at, p) }
+        ?: Place(p, "Yer ${'A' + places.size % 26}", placeKey(p)).also { places += it }
 
     private val ends = trips.map { Triple(it, place(it.path.first()), place(it.path.last())) }
 
     val directions: List<Direction> = ends.filter { it.second !== it.third }.groupBy { it.second to it.third }.map { (k, v) ->
         val groups = ArrayList<ArrayList<RouteTrip>>()
         for ((t, _, _) in v) groups.firstOrNull { samePath(it[0].path, t.path) }?.add(t) ?: groups.add(arrayListOf(t))
-        Direction(k.first, k.second, groups.mapIndexed { i, g -> Variant(names["v:${g[0].id}"] ?: "Yol ${i + 1}", "v:${g[0].id}", g) })
+        // istifadecinin birlesdirdiyi yollar bir qrupa yigilir
+        val byKey = LinkedHashMap<String, ArrayList<RouteTrip>>()
+        for (g in groups) byKey["v:${g[0].id}"] = ArrayList(g)
+        fun target(key: String): String {
+            var at = key
+            val seen = HashSet<String>()
+            while (seen.add(at)) at = names["m:" + at.substring(2)]?.takeIf { it in byKey } ?: break
+            return at
+        }
+        val joined = byKey.keys.groupBy { target(it) }
+        Direction(k.first, k.second, joined.entries.mapIndexed { i, (key, keys) ->
+            Variant(names[key] ?: "Yol ${i + 1}", key, keys.flatMap { byKey.getValue(it) }.sortedBy { it.start },
+                "h:" + key.substring(2) in names, keys.filter { it != key })
+        })
     }.sortedByDescending { it.trips.size }
+
+    /** Yolu silmek yox, gizletmek ve birlesdirmek ucun yazilan acarlar. */
+    companion object {
+        fun hideKey(road: String) = "h:" + road.substring(2)
+        fun mergeKey(road: String) = "m:" + road.substring(2)
+    }
 
     /** Bu yerde nece gedis baslayib ve ya bitib. */
     fun visits(p: Place) = ends.count { it.second === p || it.third === p }
-
-    /** Hesabat ucun: (haradan → haraya, yolun adi). */
-    fun parts(t: RouteTrip): Pair<String, String> {
-        for (dir in directions) for (v in dir.variants) if (t in v.trips) return dir.name to v.name
-        return "Dövrə" to "başladığı yerə qayıdıb"
-    }
-
-    fun label(t: RouteTrip): String {
-        for (dir in directions) for (v in dir.variants) if (t in v.trips) return "${dir.name} · ${v.name}"
-        return "Dövrə (başladığı yerə qayıdıb)"
-    }
 }

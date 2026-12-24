@@ -33,6 +33,17 @@ class ParkTest {
         assertNull(Park.latest(emptyList(), old))
     }
 
+    @Test fun manualAndDeletedRecordsSurviveOldTrips() {
+        val real = trip()                                   // 1_000_000-de bitib
+        val manual = Park(1.0, 2.0, 2_000_000, false, manual = true)
+        assertEquals(1.0, Park.latest(listOf(real), manual)!!.lat, 0.0)
+        assertEquals(1.0, Park.latest(emptyList(), manual)!!.lat, 0.0)
+        val cleared = Park(0.0, 0.0, 2_000_000, false, manual = true, cleared = true)
+        assertTrue(Park.fromJson(Park.latest(listOf(real), cleared)!!.toJson()).cleared)
+        // sonraki surus elle yazilani evez edir
+        assertEquals(40.4, Park.latest(listOf(trip { it.end = 3_000_000.0 }), manual)!!.lat, 0.0)
+    }
+
     @Test fun recorderNeedsSeveralFastFixes() {
         val rec = TripRecorder(object : TripRecorder.Sink {
             override fun line(id: String, line: String) {}

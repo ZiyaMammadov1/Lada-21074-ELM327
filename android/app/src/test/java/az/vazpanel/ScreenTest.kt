@@ -52,6 +52,18 @@ class ScreenTest {
         override fun sharePark() {}
         override fun editParkNote() {}
         override fun editFanTemp() {}
+        override fun lastPoint(): Pt? = null
+        override fun addPlace(at: Pt) { added = at }
+        override fun movePlace(key: String, name: String, to: Pt) {}
+        override fun deletePlace(key: String, name: String) {}
+        override fun mergeRoad(road: Variant, others: List<Variant>) {}
+        override fun splitRoad(road: Variant) {}
+        override fun hideRoad(key: String, hidden: Boolean) {}
+        override fun setPark(at: Pt) { picked = at }
+        override fun parkHere() {}
+        override fun deletePark() {}
+        var added: Pt? = null
+        var picked: Pt? = null
     }
     private val now = System.currentTimeMillis()
 
@@ -124,15 +136,21 @@ class ScreenTest {
         val v = view()
         v.update(snap(now, 5)); v.conOpen = false; v.screen = 3
         v.trips.list = listOf(t, Trip("trip_b").apply { name = "Gündüz gedişi, cənub-şərq · 21 dek 13:05"; start = 1.0; end = 5e6; km = 12.0; liters = 1.1; score = 8.4 })
-        check("tarixce", v)
+        check("gedisler", v)
         v.trips.open(t)
-        val names = listOf("marsrut", "hadiseler", "xal")
-        for (i in 0..2) {
-            tap(v, listOf(600f, 670f, 733f)[i], 140f)
-            check("detal ${names[i]}", v)
+        for ((i, x) in listOf(398f, 460f, 525f, 580f).withIndex()) {
+            tap(v, x, 148f)
+            check("detal tab $i", v)
         }
-        tap(v, 320f, 200f)
+        tap(v, 460f, 148f)
+        tap(v, 600f, 220f)
         check("detal kursor", v)
+        tap(v, 810f, 82f)
+        assertEquals(true, v.trips.wide)
+        for ((i, x) in listOf(118f, 180f, 245f, 300f).withIndex()) {
+            tap(v, x, 148f)
+            check("genis detal tab $i", v)
+        }
     }
 
     @Test fun pauseCompareAndBigMap() {
@@ -154,18 +172,19 @@ class ScreenTest {
         v.screen = 3
         v.trips.list = listOf(trip, Trip("trip_b").apply { name = "x"; start = trip.start - 86_400_000; end = start + 3_000_000; km = 12.0 })
         check("siyahi", v)
-        tap(v, 335f, 32f)
+        val compareX = chipX(v, "Müqayisə ›")
+        tap(v, compareX.first, compareX.second)
         assertEquals(true, v.trips.compare)
         check("muqayise", v)
         v.trips.open(trip)
+        assertEquals(false, v.trips.compare)
         check("detal xerite", v)
-        tap(v, 700f, 260f)
-        check("boyuk xerite", v)
+        tap(v, 810f, 82f)
+        check("genis xerite", v)
         pinchAndDrag(v)
         check("xerite surusdurulub", v)
         assertEquals(true, v.trips.back())
-        tap(v, 775f, 140f)
-        check("detal probka", v)
+        check("geri", v)
     }
 
     @Test fun filtersByWeekdayAndStoppedObd() {
@@ -174,19 +193,32 @@ class ScreenTest {
         val day = java.util.Calendar.getInstance().apply { clear(); set(2026, 11, 23, 8, 0) }.timeInMillis   // cersenbe
         v.trips.list = (0..3).map { Trip("t$it").apply { name = "x"; start = (day - it * 86_400_000L).toDouble(); end = start + 1_800_000; km = 5.0 } }
         check("siyahi", v)
-        tap(v, 454f, 32f)
+        val f = chipX(v, "Filtr")
+        tap(v, f.first, f.second)
         assertEquals(true, v.trips.filterOpen)
         check("filtr", v)
         tap(v, 411f, 181f)          // Cer.
         tap(v, 726f, 355f)          // Goster
         assertEquals(false, v.trips.filterOpen)
         check("yalniz cersenbe", v)
-        for (x in listOf(430f, 478f, 525f, 383f)) { tap(v, x, 82f); check("dovr $x", v) }
-        tap(v, 335f, 32f)
+        for (s in listOf("Gün", "Həftə", "Ay", "Hamısı")) { val at = chipX(v, s); tap(v, at.first, at.second); check("dovr $s", v) }
+        val m = chipX(v, "Müqayisə ›")
+        tap(v, m.first, m.second)
         check("muqayise filtrli", v)
         v.screen = 0
         v.setObdOff(true); check("obd sonduruLub", v)
         assertEquals(true, v.obdOff)
+    }
+
+    /** Ekrandaki yazinin merkezi: duymenin yerini tapmaq ucun. */
+    private fun chipX(v: DashView, label: String): Pair<Float, Float> {
+        val c = Canvas(Bitmap.createBitmap(1688, 780, Bitmap.Config.ARGB_8888))
+        v.draw(c)
+        var found: Pair<Float, Float>? = null
+        v.probe = { s, r -> if (s == label && found == null) found = r.centerX() to r.centerY() }
+        v.draw(c)
+        v.probe = null
+        return found ?: error("yazi yoxdur: $label")
     }
 
     private fun pinchAndDrag(v: DashView) {
@@ -275,35 +307,47 @@ class ScreenTest {
         check("servis tarixce", v)
     }
 
-    @Test fun routesPagesFromTripPage() {
-        val v = view()
-        v.update(snap(now, 5)); v.conOpen = false; v.screen = 3
-        check("trip siyahi", v)
-        tap(v, 200f, 32f)
-        assertEquals(9, v.screen)
-        check("marsrut bos", v)
+    private fun press(v: DashView, label: String) { val at = chipX(v, label); tap(v, at.first, at.second) }
+
+    private fun routeBook(names: Map<String, String>): RouteBook {
         fun path(bend: Double) = (0..40).map { Pt(40.4 + bend * Math.sin(Math.PI * it / 40), 49.8 + it * 0.0025) }
-        v.routes.book = RouteBook((0..30).map { RouteTrip("t$it", now - it * 43_200_000L, (30.0 + it % 9) * 60_000, 8.6, 0.9, 240_000.0, it % 4 == 0, path(if (it % 3 == 0) 0.02 else 0.0)) },
-            mapOf("p:40.4,49.8" to "Mənzil yerləşən bina", "p:40.4,49.9" to "İş yeri, Nizami küçəsi"))
-        check("xerite", v)
-        tap(v, 110f, 120f); check("xerite yaxin", v)
-        tap(v, 200f, 200f); check("yol secilib", v)
-        for (x in listOf(160f, 210f, 280f, 105f)) { tap(v, x, 76f); check("yol filtri $x", v) }
-        tap(v, 581f, 76f); check("cedvel", v)
-        tap(v, 749f, 76f); check("yerler", v)
-        tap(v, 200f, 160f); check("yer secilib", v)
-        tap(v, 100f, 32f)
-        assertEquals(3, v.screen)
+        return RouteBook((0..30).map { RouteTrip("t$it", now - it * 43_200_000L, (30.0 + it % 9) * 60_000, 8.6, 0.9, 240_000.0, it % 4 == 0, path(if (it % 3 == 0) 0.02 else 0.0)) }, names)
     }
 
-    @Test fun parkingBlockOnTripPage() {
+    @Test fun placesAndRoadsTabs() {
         val v = view()
         v.update(snap(now, 5)); v.conOpen = false; v.screen = 3
+        press(v, "Yerlər"); assertEquals(1, v.section.tab)
         check("yer yoxdur", v)
+        press(v, "Yollar"); assertEquals(2, v.section.tab)
+        check("yol yoxdur", v)
+        v.section.book = routeBook(mapOf("p:40.4,49.8" to "Mənzil yerləşən bina", "p:40.4,49.9" to "İş yeri, Nizami küçəsi", "v:t30" to "Dairəvi yol"))
+        check("yollar", v)
+        for (s in listOf("Adlı", "Adsız", "Yeni", "Gizli", "Hamısı")) { press(v, s); check("yol filtri $s", v) }
+        press(v, "Çıxış saatları"); check("cixis saatlari", v)
+        press(v, "Yerlər"); check("yerler", v)
+        press(v, "+ Yer əlavə et")
+        check("yer secimi", v)
+        press(v, "Burada saxla")
+        assertTrue(host.added != null)
+        press(v, "Yerini dəyiş"); check("yer deyisme", v)
+        assertEquals(true, v.section.back())
+        press(v, "Gedişlər"); assertEquals(0, v.section.tab)
+    }
+
+    @Test fun parkingTab() {
+        val v = view()
+        v.update(snap(now, 5)); v.conOpen = false; v.screen = 3
+        press(v, "Maşın"); assertEquals(3, v.section.tab)
+        check("yer yoxdur", v)
+        press(v, "Xəritədən seç"); check("secim", v)
+        press(v, "Burada saxla")
+        assertTrue(host.picked != null)
         host.parked = Park(40.4, 49.8, now, false, "Yeraltı parkinq, ikinci mərtəbə, lift yanında 14-cü yer")
         check("yer var", v)
         host.parked = Park(40.4, 49.8, now, true)
         check("gps zeif", v)
+        press(v, "Yerini dəyiş"); check("deyisme", v)
     }
 
     @Test fun ecoPageOpensFromSpeedDial() {

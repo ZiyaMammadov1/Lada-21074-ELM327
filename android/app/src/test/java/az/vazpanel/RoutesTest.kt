@@ -30,6 +30,18 @@ class RoutesTest {
         assertEquals(42 * 60_000.0, d.variants[0].dur, 1.0)
     }
 
+    @Test fun savedPlacesAndRoadEdits() {
+        val list = listOf(trip("1", at(7, 8, 0), 40), trip("2", at(8, 8, 0), 30, bend = 0.02))
+        // gedisi olmayan saxlanmis yer de gorunur
+        val book = RouteBook(list, mapOf("p:41.0,50.0" to "Bağ", "m:2" to "v:1", "h:1" to "1"))
+        assertTrue(book.places.any { it.name == "Bağ" && it.saved && book.visits(it) == 0 })
+        val road = book.directions.single().variants.single()
+        assertEquals(2, road.trips.size); assertEquals(listOf("v:2"), road.parts); assertTrue(road.hidden)
+        // birlesme silinende yollar yeniden ayrilir
+        assertEquals(2, RouteBook(list).directions.single().variants.size)
+        assertEquals("m:2", RouteBook.mergeKey("v:2"))
+    }
+
     @Test fun adviceNeedsThreeTripsPerSlot() {
         val mondays = listOf(7, 14, 21)
         val list = mondays.map { trip("a$it", at(it, 7, 40), 28) } + mondays.map { trip("b$it", at(it, 8, 10), 42) }
