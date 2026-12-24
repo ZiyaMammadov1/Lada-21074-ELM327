@@ -10,6 +10,8 @@ import kotlin.math.max
 
 const val SOON_KM = 500.0
 private const val ROLL = 100_000.0
+/** Tetbiqin texmini geri qala biler: hazirkidan bu qeder boyuk reqem yeni odometr sayilir. */
+private const val AHEAD = 3000.0
 
 /** counted: hemin anda tetbiqin oz saygaci. */
 class OdoEntry(val km: Double, val at: Long, val counted: Double)
@@ -103,8 +105,18 @@ class ServiceBook {
     fun pastTotal(reading: Double, now: Long): Double? {
         val cur = current(now) ?: return null
         var t = base() + reading
-        if (t > cur + 1) t -= ROLL
+        if (cur - t > ROLL / 2) t += ROLL
+        if (t > cur + AHEAD) t -= ROLL
         return if (t >= 0) t else null
+    }
+
+    /** Deyisiklik yazir. Reqem texminden boyukdurse, hem de odometr yazisi kimi qebul edilir. */
+    fun recordDone(id: String, reading: Double, now: Long): Boolean {
+        val cur = current(now) ?: return false
+        val km = pastTotal(reading, now) ?: return false
+        if (km > cur) addOdo(reading, now)
+        markDone(id, km, now)
+        return true
     }
 
     fun markDone(id: String, km: Double, now: Long) {

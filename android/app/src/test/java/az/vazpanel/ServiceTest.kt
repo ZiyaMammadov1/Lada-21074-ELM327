@@ -49,6 +49,21 @@ class ServiceTest {
         assertEquals(3, b.history.size)
     }
 
+    @Test fun baselineStaysAndLaggingEstimateIsCorrected() {
+        val b = book()
+        // tetbiq geri qalib: paneldeki reqem texminden boyukdur
+        assertTrue(b.recordDone("oil", 50_200.0, day))
+        assertEquals(50_200.0, b.current(day)!!, 1e-9)
+        b.addOdo(52_294.0, 2 * day)
+        val oil = b.due(2 * day).first()
+        assertEquals(50_200.0, oil.item.lastKm!!, 1e-9)            // odometr yazisi bunu deyismir
+        assertEquals(2_906.0, oil.left!!, 1e-9)
+        assertTrue(!b.recordDone("oil", 90_000.0, 2 * day))
+        val r = ServiceBook().apply { addOdo(99_990.0, 0) }
+        assertTrue(r.recordDone("oil", 20.0, day))                 // 99 999-dan sonra sifirdan
+        assertEquals(100_020.0, r.current(day)!!, 1e-9)
+    }
+
     @Test fun survivesSaveAndLoad() {
         val b = book()
         b.markDone("plug", 49_000.0, 5)

@@ -568,13 +568,13 @@ class DashView(
         val rec = host.recorder
         val tr = rec.trip
         val now = System.currentTimeMillis()
-        val tcol = if (tr == null) Pal.green else if (rec.linked) Pal.blue else Pal.amber
+        val tcol = if (tr == null) Pal.green else if (rec.linked && !tr.paused) Pal.blue else Pal.amber
         rr(c, tripBtn.left, tripBtn.top, tripBtn.right, tripBtn.bottom, 9f, withAlpha(tcol, 0.13f))
         val tl = if (tr == null) "Trip başlat" else {
-            val sec = ((now - tr.start) / 1000).toLong()
+            val sec = (((if (tr.paused) tr.pauseAt else now.toDouble()) - tr.start - tr.pausedMs) / 1000).toLong()
             (if (tr.taxi) String.format(Locale.US, "Taksi · %.1f km · %d:%02d:%02d", rec.kmNow(now), sec / 3600, sec % 3600 / 60, sec % 60)
             else String.format(Locale.US, "Trip · %.1f km · %d:%02d:%02d · %.2f L", rec.kmNow(now), sec / 3600, sec % 3600 / 60, sec % 60, tr.liters)) +
-                (if (rec.linked) "" else " · bağlantı yoxdur")
+                (if (tr.paused) " · fasilə" else if (rec.linked) "" else " · adaptersiz")
         }
         text(c, fit(tl, 12.5f, 320f, bold), tripBtn.centerX(), tripBtn.centerY() + 4.5f, 12.5f, tcol, bold, Paint.Align.CENTER)
 

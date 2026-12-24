@@ -21,7 +21,7 @@ fun routeTrip(t: Trip, log: TripLog): RouteTrip? {
     if (d(path.last(), raw.last()) > 0.02) path += raw.last()
     // elaqe olmayan hissenin benzini gedisin orta serfiyyatindan texmin edilir
     val gap = t.gapKm > 0.05 && t.km > 0.5
-    return RouteTrip(t.id, t.start.toLong(), t.end - t.start, t.totalKm, if (gap) t.liters * t.totalKm / t.km else t.liters,
+    return RouteTrip(t.id, t.start.toLong(), t.durMs, t.totalKm, if (gap) t.liters * t.totalKm / t.km else t.liters,
         t.idleMs, gap, path, t.taxi)
 }
 
@@ -105,26 +105,4 @@ class RouteBook(list: List<RouteTrip> = emptyList(), private val names: Map<Stri
         for (dir in directions) for (v in dir.variants) if (t in v.trips) return "${dir.name} · ${v.name}"
         return "Dövrə (başladığı yerə qayıdıb)"
     }
-}
-
-/** Avtomatik trip: muherrik isleyib masin terpenende baslayir, 5 deqiqe sakitlikden sonra biter. */
-class AutoTrip {
-    private var lastActive = 0L
-    private var blocked = false
-
-    /** Elle bitirilen trip muherrik sonene qeder yeniden baslamir. */
-    fun stoppedByUser() { blocked = true }
-
-    class Action(val start: Boolean, val endAt: Long = 0)
-
-    /** running: null = ECU melumati yoxdur. */
-    fun feed(running: Boolean?, moving: Boolean, active: Boolean, km: Double, now: Long): Action? {
-        if (running == false) blocked = false
-        if (running == true || moving) lastActive = now
-        if (!active) return if (running == true && moving && !blocked) Action(true) else null
-        if (lastActive == 0L) lastActive = now
-        return if (km > 0.3 && now - lastActive >= STOP) Action(false, lastActive) else null
-    }
-
-    companion object { const val STOP = 5 * 60_000L }
 }

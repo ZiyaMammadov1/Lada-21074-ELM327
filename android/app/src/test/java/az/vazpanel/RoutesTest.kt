@@ -52,17 +52,4 @@ class RoutesTest {
         assertNull(routeTrip(t, TripLog(emptyList(), emptyList())))
     }
 
-    @Test fun autoTripStartsAndStops() {
-        val a = AutoTrip()
-        assertNull(a.feed(true, false, false, 0.0, 1000))
-        assertTrue(a.feed(true, true, false, 0.0, 2000)!!.start)
-        assertNull(a.feed(true, false, true, 2.0, 10_000))
-        assertNull(a.feed(null, true, true, 2.0, 400_000))              // baglanti yoxdur, GPS terpenir
-        assertNull(a.feed(false, false, true, 2.0, 600_000))
-        assertEquals(400_000L, a.feed(null, false, true, 2.0, 700_000)!!.endAt)
-        a.stoppedByUser()
-        assertNull(a.feed(true, true, false, 0.0, 800_000))             // elle bitirilib
-        a.feed(false, false, false, 0.0, 900_000)
-        assertTrue(a.feed(true, true, false, 0.0, 910_000)!!.start)
-    }
 }

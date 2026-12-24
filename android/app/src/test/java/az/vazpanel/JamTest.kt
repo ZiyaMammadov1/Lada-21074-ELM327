@@ -1,0 +1,60 @@
+package az.vazpanel
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.util.Calendar
+
+class JamTest {
+    private val t0 = Calendar.getInstance().apply { clear(); set(2026, Calendar.DECEMBER, 23, 7, 29) }.timeInMillis
+    private fun min(m: Int) = t0 + m * 60_000L
+
+    private fun trip(end: Long, km: Double) = Trip("a").apply { start = t0.toDouble(); this.end = end.toDouble(); this.km = km }
+
+    @Test fun findsJamBetweenFreeRoad() {
+        // 5 deq 60 km/s, 10 deq 3 km/s, 5 deq 18 km/s
+        val speed = { m: Int -> if (m < 5) 60.0 else if (m < 15) 3.0 else 18.0 }
+        var km = 0.0
+        val s = ArrayList<Sample>()
+        for (m in 0 until 20) { km += speed(m) / 60; s += Sample(min(m + 1), mapOf("km" to km)) }
+        val g = jamSegments(trip(min(20), km), TripLog(s, emptyList()))
+        assertEquals(listOf(Flow.FREE, Flow.JAM, Flow.SLOW), g.map { it.kind })
+        assertEquals(600_000L, flowMs(g, Flow.JAM))
+        assertEquals(min(5), g[1].from)
+    }
+
+    @Test fun pauseIsNotAJam() {
+        val s = listOf(Sample(min(5), mapOf("km" to 5.0)), Sample(min(35), mapOf("km" to 5.0)), Sample(min(40), mapOf("km" to 10.0)))
+        val e = listOf(TripEvent(min(5), Ev.PAUSE, ""), TripEvent(min(35), Ev.PLAY, ""))
+        val g = jamSegments(trip(min(40), 10.0), TripLog(s, e))
+        assertEquals(listOf(Flow.FREE, Flow.PAUSE, Flow.FREE), g.map { it.kind })
+        assertEquals(0L, flowMs(g, Flow.JAM))
+    }
+
+    @Test fun pausedTripSkipsTimeAndDistance() {
+        val r = TripRecorder(object : TripRecorder.Sink {
+            override fun line(id: String, line: String) {}
+            override fun summary(t: Trip) {}
+        })
+        val t = r.startTaxi(t0)
+        r.onFix(Fix(min(1), 40.40, 49.80, 10f, 0f, 5f), min(1))
+        r.onFix(Fix(min(2), 40.41, 49.80, 10f, 0f, 5f), min(2))
+        val before = t.totalKm
+        r.pause(min(2))
+        r.onFix(Fix(min(10), 40.45, 49.80, 10f, 0f, 5f), min(10))
+        r.unpause(min(32))
+        r.onFix(Fix(min(32), 40.50, 49.80, 10f, 0f, 5f), min(32))
+        assertEquals(before, t.totalKm, 1e-9)                  // fasiledeki yer deyismesi sayilmir
+        r.onFix(Fix(min(33), 40.51, 49.80, 10f, 0f, 5f), min(33))
+        assertTrue(t.totalKm > before + 1)
+        val done = r.finish(min(33))!!
+        assertEquals(180_000.0, done.durMs, 1.0)
+        assertTrue(done.name.endsWith("07:29–08:02"))
+    }
+
+    @Test fun mercatorTileNumbers() {
+        assertEquals(20914, (mercX(49.8671, 16) / 256).toInt())
+        assertTrue(mercY(40.5, 16) < mercY(40.4, 16))
+        assertEquals(128.0, mercY(0.0, 0), 1e-6)
+    }
+}

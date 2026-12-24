@@ -39,17 +39,12 @@ class MainActivity : Activity(), TripHost {
     private var bookReady = false
     private val kmCounter = KmCounter()
     private var savedKm = 0.0
-    private val auto = AutoTrip()
-    private var gpsMoveAt = 0L
     private var gpsSeenAt = 0L
     private var parked: Park? = null
     private val engine = EngineStart()
     private val fan = FanMonitor()
     private val routeCache = HashMap<String, RouteTrip?>()
-    private val ticker = android.os.Handler(android.os.Looper.getMainLooper())
-    private val tick = object : Runnable {
-        override fun run() { autoCheck(null, false); ticker.postDelayed(this, 20_000) }
-    }
+    private lateinit var tiles: TileLoader
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -58,6 +53,7 @@ class MainActivity : Activity(), TripHost {
             runOnUiThread { dash.notice("Trip faylı yazılmadı: $m", Pal.red) }
         }
         recorder = TripRecorder(store)
+        tiles = TileLoader(File(cacheDir, "map")) { dash.invalidate() }
         dash = DashView(this, this, onAdapter = { pickDevice() }, onReconnect = { reconnect() }, onClear = {
             toast("Tətbiq yalnız oxuyur: ECU-ya heç nə yazılmır, ona görə xətalar buradan silinmir.")
         })
@@ -72,34 +68,34 @@ class MainActivity : Activity(), TripHost {
 
         // yarimciq trip varsa evvelce o berpa olunur, sonra adapter qosulur
         openStore { reconnect() }
-        ticker.postDelayed(tick, 20_000)
-        // avtomatik tripin marsrutu ucun GPS icazesi bir defe evvelceden soruşulur
-        if (autoTrip() && !hasGps() && !prefs.getBoolean("askedGps", false)) {
-            prefs.edit().putBoolean("askedGps", true).apply()
-            requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION), 2)
-        }
     }
 
-    // ---------- Avtomatik trip ----------
-    override fun autoTrip() = prefs.getBoolean("autoTrip", true)
+    override fun tile(z: Int, x: Int, y: Int) = tiles.get(z, x, y)
 
-    override fun toggleAuto() {
-        prefs.edit().putBoolean("autoTrip", !autoTrip()).apply()
-        dash.notice(if (autoTrip()) "Avtomatik trip açıqdır: gediş özü başlayıb bitəcək" else "Avtomatik trip bağlandı", Pal.blue)
+    override fun pauseTrip() {
+        recorder.pause(System.currentTimeMillis())
+        dash.notice("Fasilə · davam etmək üçün Trip səhifəsinə toxunun", Pal.amber)
+        dash.invalidate()
     }
 
-    /** running: null = bu anda ECU melumati yoxdur. */
-    private fun autoCheck(running: Boolean?, moving: Boolean) {
-        if (!autoTrip() || !bookReady || demoMode) return
-        val now = System.currentTimeMillis()
-        val t = recorder.trip
-        if (t?.taxi == true) return
-        val a = auto.feed(running, moving || now - gpsMoveAt < 5_000, t != null, t?.totalKm ?: 0.0, now) ?: return
-        if (a.start) {
-            recorder.start(now, dash.snap)
-            trackingOn()
-            dash.notice("Trip avtomatik başladı", Pal.green)
-        } else finishTrip(false, a.endAt)
+    override fun resumeTrip() {
+        recorder.unpause(System.currentTimeMillis())
+        trackingOn()
+        dash.notice("Trip davam edir", Pal.green)
+        dash.invalidate()
+    }
+
+    override fun renameTrip(t: Trip) {
+        val input = EditText(this).apply { hint = "Boş saxlasanız, avtomatik ad qayıdacaq"; setText(if (t.custom) t.name else "") }
+        AlertDialog.Builder(this).setTitle("Trip-in adı").setView(input)
+            .setPositiveButton("Yadda saxla") { _, _ ->
+                val n = input.text.toString().trim()
+                t.custom = n.isNotEmpty()
+                t.name = if (t.custom) n else tripName(t)
+                store.summary(t)
+                dash.invalidate()
+            }
+            .setNegativeButton("Ləğv et", null).show()
     }
 
     // ---------- Termostat ve ventilyator ----------
@@ -212,7 +208,8 @@ class MainActivity : Activity(), TripHost {
                 val open = all.filter { !it.done && it.id != recorder.trip?.id }
                 val last = open.firstOrNull()
                 for (t in open) {
-                    if (t === last && recorder.trip == null && t.demo == isDemo && now - t.lastT < 30 * 60_000) {
+                    if (t === last && recorder.trip == null && t.demo == isDemo &&
+                        (now - t.lastT < 30 * 60_000 || (t.paused && now - t.pauseAt < 24 * 3_600_000))) {
                         recorder.resume(t, now); trackingOn()
                     } else {
                         recorder.close(t, t.lastT.toLong())
@@ -252,8 +249,8 @@ class MainActivity : Activity(), TripHost {
 
     override fun stopTrip() {
         AlertDialog.Builder(this).setTitle("Trip bitirilsin?")
-            .setPositiveButton("Bitir") { _, _ -> auto.stoppedByUser(); finishTrip(true) }
-            .setNegativeButton("Davam et", null).show()
+            .setPositiveButton("Bitir") { _, _ -> finishTrip(true) }
+            .setNegativeButton("Ləğv et", null).show()
     }
 
     private fun finishTrip(show: Boolean, at: Long = System.currentTimeMillis()) {
@@ -277,7 +274,7 @@ class MainActivity : Activity(), TripHost {
     }
 
     override fun deleteTrip(t: Trip) {
-        AlertDialog.Builder(this).setTitle("Trip silinsin?").setMessage("${t.name}\n\nBunu geri qaytarmaq olmur.")
+        AlertDialog.Builder(this).setTitle("Trip silinsin?").setMessage("${t.label}\n\nBunu geri qaytarmaq olmur.")
             .setPositiveButton("Sil") { _, _ ->
                 store.run { store.delete(t.id) }
                 loadHealth()
@@ -327,7 +324,7 @@ class MainActivity : Activity(), TripHost {
         when {
             dash.screen == 9 -> { dash.screen = 3; dash.invalidate() }
             dash.screen >= 4 -> { dash.screen = if (dash.screen == 6) 1 else 0; dash.invalidate() }
-            dash.screen == 3 && dash.trips.detail != null -> { dash.trips.close(); dash.invalidate() }
+            dash.screen == 3 && dash.trips.back() -> {}
             recorder.trip != null -> moveTaskToBack(true)   // trip yazilir: tetbiq baglanmir
             else -> super.onBackPressed()
         }
@@ -340,7 +337,6 @@ class MainActivity : Activity(), TripHost {
     private val gps = object : LocationListener {
         override fun onLocationChanged(l: Location) {
             if (l.hasAccuracy() && l.accuracy <= 30f) gpsSeenAt = System.currentTimeMillis()
-            if (l.hasSpeed() && l.speed > 3f) gpsMoveAt = System.currentTimeMillis()
             if (recorder.trip?.demo == true) return
             recorder.onFix(Fix(System.currentTimeMillis(), l.latitude, l.longitude, l.speed, if (l.hasBearing()) l.bearing else null,
                 if (l.hasAccuracy()) l.accuracy else 99f), System.currentTimeMillis())
@@ -397,7 +393,6 @@ class MainActivity : Activity(), TripHost {
     }
 
     override fun onDestroy() {
-        ticker.removeCallbacks(tick)
         source?.stopSource()
         if (gpsOn) getSystemService(LocationManager::class.java)?.removeUpdates(gps)
         TripService.stop(this)
@@ -416,8 +411,6 @@ class MainActivity : Activity(), TripHost {
         if (!s.demo) engine.feed(if (s.ecu == Link.OK) s.values["0C"]?.let { it > 400 } else null, coolant, now)
         recorder.onSnap(s, now)
         if (fan.feed(coolant, fanTemp(), now)) dash.notice("Ventilyator işə düşməyib ola bilər: ${coolant?.toInt()}°C · yoxlayın", Pal.red)
-        val engine = if (s.ecu == Link.OK) s.values["0C"]?.let { it > 400 } else null
-        autoCheck(engine, s.ecu == Link.OK && (s.values["0D"] ?: 0.0) > 5)
         book.counted += kmCounter.feed(s, recorder.trip)
         if (book.counted - savedKm >= 0.2) saveBook()
 
@@ -576,14 +569,15 @@ class MainActivity : Activity(), TripHost {
         val cur = book.current(System.currentTimeMillis())
         if (cur == null) { toast("Əvvəlcə odometri yazın."); odoDialog(); return }
         val input = numberInput("Dəyişiləndə odometr", book.reading(cur))
-        AlertDialog.Builder(this).setTitle("${item.name}: dəyişildi")
-            .setMessage("Hansı odometr rəqəmində dəyişilib? Keçmiş dəyişikliyi də yaza bilərsiniz.")
+        AlertDialog.Builder(this).setTitle("${item.name}: son dəyişiklik")
+            .setMessage("Hansı odometr rəqəmində dəyişilib? Keçmiş dəyişikliyi də yaza bilərsiniz. " +
+                "Bu rəqəm saxlanılır, odometri yeniləyəndə dəyişmir.")
             .setView(input)
             .setPositiveButton("Yadda saxla") { _, _ ->
                 val now = System.currentTimeMillis()
-                val km = input.text.toString().toIntOrNull()?.let { book.pastTotal(it.toDouble(), now) }
-                if (km == null) toast("Rəqəm uyğun deyil: hazırkı odometrdən böyük ola bilməz.")
-                else { book.markDone(id, km, now); changed() }
+                val v = input.text.toString().toIntOrNull()
+                if (v != null && v in 0..999_999 && book.recordDone(id, v.toDouble(), now)) changed()
+                else toast("Rəqəm uyğun deyil: hazırkı odometrdən çox böyükdür.")
             }
             .setNegativeButton("Ləğv et", null).show()
     }

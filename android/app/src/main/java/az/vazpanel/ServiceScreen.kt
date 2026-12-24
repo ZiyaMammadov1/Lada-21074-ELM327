@@ -22,6 +22,8 @@ class ServiceScreen(private val d: DashView, private val host: TripHost) {
         return (if (x < 0) "-" else "") + s.reversed().chunked(3).joinToString(" ").reversed()
     }
 
+    private fun dayLabel(t: Long) = dateLabel(t).substringBeforeLast(' ')
+
     private fun button(c: Canvas, l: Float, t: Float, r: Float, b: Float, s: String, col: Int, run: () -> Unit) {
         d.rr(c, l, t, r, b, 9f, withAlpha(col, 0.18f))
         d.text(c, s, (l + r) / 2, (t + b) / 2 + 4.5f, 12.5f, col, d.bold, Paint.Align.CENTER)
@@ -85,16 +87,23 @@ class ServiceScreen(private val d: DashView, private val host: TripHost) {
             d.text(c, d.fit(x.item.name, 13f, 180f, d.bold), 376f, y + 24f, 13f, Pal.ink, d.bold)
             val left = x.left
             val state = when {
-                left == null -> "daxil edilməyib ›"
+                left == null -> "nə vaxt dəyişilib? ›"
                 left <= 0 -> "${km(-left)} km keçib"
                 else -> "${km(left)} km qalıb"
             }
             d.text(c, state, 712f, y + 24f, 12f, col, d.bold, Paint.Align.RIGHT)
             d.bar(c, 376f, y + 34f, 336f, if (left == null) 0f else (1 - left / x.item.interval).toFloat().coerceIn(0f, 1f), col)
-            d.text(c, "hər ${km(x.item.interval)} km", 376f, y + 49f, 9.5f, Pal.dim)
-            button(c, 724f, y + 11f, 814f, y + h - 11f, "Dəyişdim", Pal.green) { host.serviceDone(x.item.id) }
-            // setrin qalan hissesi: tenzimleme
-            hits.add(hits.size - 1, Hit(RectF(364f, y, 718f, y + h)) { host.serviceEdit(x.item.id) })
+            val last = x.item.lastKm
+            val info = if (left == null || last == null) "hər ${km(x.item.interval)} km · son dəyişiklik km-ni yazın"
+                else "dəyişilib: ${km((last % 100_000).toInt().toDouble())} km, ${dayLabel(x.item.lastAt)} · gedilib ${km(max(0.0, x.item.interval - left))} / ${km(x.item.interval)}"
+            d.text(c, d.fit(info, 9.5f, 336f), 376f, y + 49f, 9.5f, if (left == null) Pal.dim else d.soft)
+            button(c, 724f, y + 11f, 814f, y + h - 11f, if (left == null) "Yaz" else "Dəyişdim", Pal.green) { host.serviceDone(x.item.id) }
+            // setrin qalan hissesi: yazilmayibsa son deyisiklik, yazilibsa tenzimleme
+            hits.add(hits.size - 1, Hit(RectF(364f, y, 718f, y + h)) {
+                if (x.item.lastKm == null) host.serviceDone(x.item.id) else host.serviceEdit(x.item.id)
+            })
+            // adin ustune toxunanda her iki halda tenzimleme
+            hits.add(hits.size - 1, Hit(RectF(364f, y, 540f, y + 30f)) { host.serviceEdit(x.item.id) })
         }
         c.restore()
         if (maxScroll > 0) d.text(c, "↕", 826f, 376f, 10f, Pal.dim, d.reg, Paint.Align.RIGHT)

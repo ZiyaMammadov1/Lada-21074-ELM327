@@ -17,7 +17,7 @@ import kotlin.math.sqrt
 /** GPS noqtesi. spd m/san, brg derece (0 = simal). */
 class Fix(val t: Long, val lat: Double, val lon: Double, val spd: Float, val brg: Float?, val acc: Float)
 
-enum class Ev { START, LOST, BACK, WARN, DRIVE, APP, END }
+enum class Ev { START, LOST, BACK, WARN, DRIVE, APP, END, PAUSE, PLAY }
 
 class TripEvent(val t: Long, val type: Ev, val msg: String)
 class Sample(val t: Long, val v: Map<String, Double>)
@@ -32,6 +32,8 @@ class Trip(val id: String) {
     /** Taksi gedisi: yalniz GPS ile yazilir ve yalniz marsrutlarda nezere alinir. */
     var taxi = false
     var done = false
+    /** Adi istifadeci ozu yazib: avtomatik ad onu evez etmir. */
+    var custom = false
 
     var start: Double by d; var end: Double by d; var lastT: Double by d
     var km: Double by d            // OBD suretinden
@@ -46,6 +48,13 @@ class Trip(val id: String) {
     /** 0 = qiymetlendirilmeyib */
     var score: Double by d
 
+    /** pauseAt > 0: trip hazirda fasiledir. */
+    var pauseAt: Double by d; var pausedMs: Double by d
+    val paused get() = pauseAt > 0
+    /** Fasilesiz muddet. */
+    val durMs get() = max(0.0, (if (end > 0) end else lastT) - start - pausedMs)
+    val label get() = if (custom) name else tripName(this)
+
     val totalKm get() = km + gapKm
     /** Orta serfiyyat yalniz OBD melumati olan yola gore hesablanir. */
     val avg: Double? get() = if (liters > 0.005 && km > 0.3) liters / km * 100 else null
@@ -53,14 +62,14 @@ class Trip(val id: String) {
     fun toJson(): String {
         val nums = JSONObject()
         for ((k, v) in n) if (!v.isNaN() && !v.isInfinite()) nums.put(k, v)
-        return JSONObject().put("v", 1).put("id", id).put("name", name).put("demo", demo).put("taxi", taxi).put("done", done).put("n", nums).toString()
+        return JSONObject().put("v", 1).put("id", id).put("name", name).put("demo", demo).put("taxi", taxi).put("done", done).put("custom", custom).put("n", nums).toString()
     }
 
     companion object {
         fun fromJson(s: String): Trip {
             val o = JSONObject(s)
             val t = Trip(o.getString("id"))
-            t.name = o.optString("name"); t.demo = o.optBoolean("demo"); t.taxi = o.optBoolean("taxi"); t.done = o.optBoolean("done")
+            t.name = o.optString("name"); t.demo = o.optBoolean("demo"); t.taxi = o.optBoolean("taxi"); t.done = o.optBoolean("done"); t.custom = o.optBoolean("custom")
             val nums = o.getJSONObject("n")
             for (k in nums.keys()) t.n[k] = nums.getDouble(k)
             return t
@@ -113,7 +122,8 @@ fun tripName(t: Trip): String {
         if (away >= 0.5) where = ", " + dirName(bearing(t.lat0, t.lon0, t.lat1, t.lon1))
         else if (t.totalKm > 2) where = ", gediş-gəliş"
     }
-    return "$part gedişi$where · ${dateLabel(t.start.toLong())}"
+    val till = if (t.end > 0) "–" + dateLabel(t.end.toLong()).substringAfterLast(' ') else ""
+    return (if (t.taxi) "Taksi · " else "") + "$part gedişi$where · ${dateLabel(t.start.toLong())}$till"
 }
 
 // ---------- suruse qiymet ----------
@@ -206,18 +216,41 @@ class TripRecorder(private val sink: Sink) {
     private var vals: Map<String, Double> = emptyMap()
 
     private var gpsAt = 0L
+    private var lastOk = false
+
+    val paused get() = trip?.paused == true
+
+    /** Fasile: melumat yazilmir, bu muddet ve bu vaxt gedilen yol tripe daxil edilmir. */
+    fun pause(now: Long) {
+        val t = trip ?: return
+        if (t.paused) return
+        if (stale(now)) closeGap()
+        if (!linked && !t.taxi) t.lostMs += max(0L, now - lostAt)
+        event(now, Ev.PAUSE, "Fasilə")
+        t.pauseAt = now.toDouble(); pending = 0.0
+        sink.summary(t)
+    }
+
+    fun unpause(now: Long) {
+        val t = trip ?: return
+        if (!t.paused) return
+        t.pausedMs += max(0.0, now - t.pauseAt)
+        t.pauseAt = 0.0
+        // kohne koordinat ve deyerler atilir: fasiledeki yol sayilmir
+        reset()
+        linked = t.taxi || lastOk; lostAt = now; t.lastT = now.toDouble()
+        event(now, Ev.PLAY, "Davam edildi")
+    }
 
     fun startTaxi(now: Long): Trip {
         val t = Trip(Trip.newId(now))
         t.start = now.toDouble(); t.lastT = t.start; t.taxi = true
-        t.name = taxiName(t)
+        t.name = tripName(t)
         reset(); trip = t
         linked = true
         event(now, Ev.START, "Taksi gedişi başladı")
         return t
     }
-
-    private fun taxiName(t: Trip) = "Taksi · " + tripName(t)
 
     fun start(now: Long, s: Snap): Trip {
         val t = Trip(Trip.newId(now))
@@ -225,7 +258,7 @@ class TripRecorder(private val sink: Sink) {
         t.n["vOff"] = voltOff
         t.name = tripName(t)
         reset(); trip = t
-        linked = s.ecu == Link.OK; lostAt = now
+        linked = s.ecu == Link.OK; lostAt = now; lastOk = linked
         if (linked) takeVals(s)
         event(now, Ev.START, "Trip başladı")
         if (!linked) event(now, Ev.LOST, "Adapter hələ qoşulu deyil, qoşulma gözlənilir")
@@ -234,7 +267,9 @@ class TripRecorder(private val sink: Sink) {
 
     /** Tetbiq baglanib yeniden acilanda yarimciq trip davam etdirilir. */
     fun resume(t: Trip, now: Long) {
-        reset(); trip = t; linked = t.taxi; lostAt = t.lastT.toLong(); if (!t.taxi) t.lostN += 1
+        reset(); trip = t; linked = t.taxi; lostAt = t.lastT.toLong(); lastOk = false
+        if (t.paused) return
+        if (!t.taxi) t.lostN += 1
         event(now, Ev.APP, "Tətbiq yenidən açıldı, trip davam edir")
     }
 
@@ -260,7 +295,11 @@ class TripRecorder(private val sink: Sink) {
         // elaqe yoxdursa kohne OBD deyerleri yeni kimi yazilmir
         if (linked) m.putAll(vals)
         m["km"] = kmNow(now); m["l"] = t.liters
-        fix?.let { if (now - it.t < 10_000) { m["lat"] = it.lat; m["lon"] = it.lon; brg?.let { b -> m["brg"] = b } } }
+        fix?.let { if (now - it.t < 10_000) {
+            m["lat"] = it.lat; m["lon"] = it.lon; brg?.let { b -> m["brg"] = b }
+            // adaptersiz hissede suret GPS-den
+            if (!linked || t.taxi) m["gs"] = it.spd * 3.6
+        } }
         sink.line(t.id, sampleLine(now, m)); sampleAt = now
     }
 
@@ -278,6 +317,8 @@ class TripRecorder(private val sink: Sink) {
         val t = trip ?: return
         if (t.taxi || s.demo != t.demo) return
         val ok = s.ecu == Link.OK
+        lastOk = ok
+        if (t.paused) return
         if (!ok) {
             if (linked) {
                 val why = s.console.lastOrNull { it.kind == LK.ERR }?.text?.trim()
@@ -379,14 +420,14 @@ class TripRecorder(private val sink: Sink) {
 
     fun onFix(f: Fix, now: Long) {
         val t = trip ?: return
-        if (f.acc > 30f) return
+        if (f.acc > 30f || t.paused) return
         if (t.taxi) {
             // takside dayanma vaxti ve maks suret GPS-den gelir
             val dt = now - gpsAt
             if (gpsAt > 0 && dt in 1..GAP && f.spd < 1f) t.idleMs += dt
             gpsAt = now
             t.maxSpd = max(t.maxSpd, f.spd * 3.6)
-        }
+        } else if (!linked) t.maxSpd = max(t.maxSpd, f.spd * 3.6)
         val p = fix
         if (p != null) {
             val d = distKm(p.lat, p.lon, f.lat, f.lon)
@@ -407,10 +448,11 @@ class TripRecorder(private val sink: Sink) {
 
     fun finish(now: Long): Trip? {
         val t = trip ?: return null
-        if (stale(now)) closeGap()
+        if (!t.paused && stale(now)) closeGap()
         // elaqe coxdan kesilibse ve masin terpenmeyibse, bitis vaxti son melumatin vaxtidir
-        val end = if (!linked && now - t.lastT > 120_000) t.lastT.toLong() else now
-        if (!linked) t.lostMs += max(0L, end - lostAt)
+        // fasiledirse gedis fasile baslayanda bitib
+        val end = if (t.paused) t.pauseAt.toLong() else if (!linked && now - t.lastT > 120_000) t.lastT.toLong() else now
+        if (!linked && !t.paused) t.lostMs += max(0L, end - lostAt)
         event(end, Ev.END, "Trip bitdi")
         close(t, end)
         trip = null
@@ -420,7 +462,8 @@ class TripRecorder(private val sink: Sink) {
     /** Yekun: ad, xal. Tetbiq olduyu ucun yarimciq qalan trip-ler ucun de istifade olunur. */
     fun close(t: Trip, end: Long) {
         t.end = end.toDouble(); t.done = true
-        t.name = if (t.taxi) taxiName(t) else tripName(t)
+        if (t.paused) t.pauseAt = 0.0
+        if (!t.custom) t.name = tripName(t)
         t.score = if (t.taxi) 0.0 else scoreTrip(t).total ?: 0.0
         sink.summary(t)
     }

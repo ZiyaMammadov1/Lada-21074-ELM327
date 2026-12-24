@@ -39,8 +39,11 @@ class ScreenTest {
         override fun serviceEdit(id: String?) {}
         override fun loadRoutes() {}
         override fun rename(fields: List<Triple<String, String, String>>) {}
-        override fun autoTrip() = true
-        override fun toggleAuto() {}
+        override fun pauseTrip() {}
+        override fun resumeTrip() {}
+        override fun renameTrip(t: Trip) {}
+        override fun tile(z: Int, x: Int, y: Int): android.graphics.Bitmap? =
+            android.graphics.Bitmap.createBitmap(256, 256, android.graphics.Bitmap.Config.ARGB_8888)
         var parked: Park? = null
         override fun park() = parked
         override fun parkWhere(): String? = "≈1.4 km, şimal-qərb"
@@ -129,6 +132,38 @@ class ScreenTest {
         }
         tap(v, 320f, 200f)
         check("detal kursor", v)
+    }
+
+    @Test fun pauseCompareAndBigMap() {
+        drive(300)
+        val v = view()
+        v.update(snap(now, 5)); v.conOpen = false; v.screen = 3
+        host.recorder.pause(now)
+        check("fasile kart", v)
+        v.screen = 0
+        check("fasile panel", v)
+        host.recorder.unpause(now + 1000)
+        var t = now + 1000
+        for (i in 0..200) {
+            t += 1000
+            host.recorder.onFix(Fix(t, 40.4 + i * 0.0002, 49.8 + i * 0.0001, 8f, 30f, 5f), t)
+            host.recorder.onSnap(snap(t, i), t)
+        }
+        val trip = host.recorder.finish(t)!!
+        v.screen = 3
+        v.trips.list = listOf(trip, Trip("trip_b").apply { name = "x"; start = trip.start - 86_400_000; end = start + 3_000_000; km = 12.0 })
+        check("siyahi", v)
+        tap(v, 335f, 32f)
+        assertEquals(true, v.trips.compare)
+        check("muqayise", v)
+        v.trips.open(trip)
+        tap(v, 670f, 140f)
+        check("detal xerite", v)
+        tap(v, 700f, 260f)
+        check("boyuk xerite", v)
+        assertEquals(true, v.trips.back())
+        tap(v, 775f, 140f)
+        check("detal probka", v)
     }
 
     private fun tap(v: DashView, x: Float, y: Float) {
