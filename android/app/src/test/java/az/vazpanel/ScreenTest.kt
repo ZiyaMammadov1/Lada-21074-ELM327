@@ -42,6 +42,7 @@ class ScreenTest {
         override fun pauseTrip() {}
         override fun resumeTrip() {}
         override fun renameTrip(t: Trip) {}
+        override fun joinTrips(first: Trip, second: Trip) {}
         override fun tile(z: Int, x: Int, y: Int): android.graphics.Bitmap? =
             android.graphics.Bitmap.createBitmap(256, 256, android.graphics.Bitmap.Config.ARGB_8888)
         var parked: Park? = null
@@ -285,11 +286,11 @@ class ScreenTest {
             mapOf("p:40.4,49.8" to "Mənzil yerləşən bina", "p:40.4,49.9" to "İş yeri, Nizami küçəsi"))
         check("xerite", v)
         tap(v, 110f, 120f); check("xerite yaxin", v)
-        tap(v, 480f, 76f); check("yollar", v)
-        tap(v, 580f, 76f); check("hesabat", v)
+        tap(v, 200f, 200f); check("yol secilib", v)
+        tap(v, 518f, 76f); check("hesabat", v)
         tap(v, 260f, 120f); check("hesabat ay", v)
-        tap(v, 680f, 76f); check("cedvel", v)
-        tap(v, 785f, 76f); check("yerler", v)
+        tap(v, 644f, 76f); check("cedvel", v)
+        tap(v, 770f, 76f); check("yerler", v)
         tap(v, 200f, 160f); check("yer secilib", v)
         tap(v, 100f, 32f)
         assertEquals(3, v.screen)

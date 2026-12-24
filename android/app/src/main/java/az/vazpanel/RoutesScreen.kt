@@ -120,6 +120,34 @@ class RoutesScreen(private val d: DashView, private val host: TripHost) {
         map.buttons(c) { l, t, r, b, run -> hit(l, t, r, b, run) }
     }
 
+    private fun letter(i: Int) = ('A' + i % 26).toString()
+
+    private fun places(c: Canvas) {
+        val list = book.places
+        if (focus >= list.size) focus = -1
+        d.text(c, "Yer: gedişin başladığı və ya bitdiyi nöqtə", 96f, 116f, 10.5f, Pal.muted)
+        d.text(c, "Yol: iki yer arasında getdiyiniz marşrut", 96f, 130f, 10.5f, Pal.muted)
+        rows(c, list.size, 138f, 372f, 46f) { i, y ->
+            val p = list[i]
+            d.rr(c, 92f, y + 2f, 372f, y + 44f, 9f, if (focus == i) withAlpha(Pal.green, 0.18f) else gray)
+            d.rr(c, 98f, y + 10f, 124f, y + 36f, 13f, withAlpha(Pal.blue, 0.25f))
+            d.text(c, letter(i), 111f, y + 28f, 13f, Pal.blue, d.bold, Paint.Align.CENTER)
+            d.text(c, d.fit(p.name, 13f, 160f, d.bold), 132f, y + 20f, 13f, Pal.ink, d.bold)
+            d.text(c, "${book.visits(p)} dəfə başlayıb/bitib", 132f, y + 36f, 10f, Pal.muted)
+            hit(92f, y, 298f, y + 46f) { focus = if (focus == i) -1 else i }
+            d.rr(c, 300f, y + 9f, 366f, y + 37f, 8f, withAlpha(Pal.green, 0.18f))
+            d.text(c, "Ad ver", 333f, y + 27.5f, 11.5f, Pal.green, d.bold, Paint.Align.CENTER)
+            hit(298f, y, 372f, y + 46f) { focus = i; host.rename(listOf(Triple("Yerin adı (məsələn: Ev, İş)", p.key, p.name))) }
+        }
+        val at = list.getOrNull(focus)?.at
+        // secilmis yer yaxindan gosterilir
+        val area = if (at != null) listOf(Pt(at.lat - 0.004, at.lon - 0.006), Pt(at.lat + 0.004, at.lon + 0.006)) else list.map { it.at }
+        shownMap = true
+        map.fit(RectF(380f, 106f, 824f, 370f), area, "yer|$focus|${list.size}")
+        map.draw(c, emptyList(), list.map { Triple(it.at, Color.rgb(30, 90, 230), 6f) }, list.mapIndexed { i, p -> p.at to "${letter(i)} · ${p.name}" })
+        map.buttons(c) { l, t, r, b, run -> hit(l, t, r, b, run) }
+    }
+
     private fun report(c: Canvas) {
         val (from, to) = period(kind, offset, System.currentTimeMillis())
         for ((i, s) in listOf("Gün", "Həftə", "Ay").withIndex()) chip(c, 94f + i * 66f, 106f, 62f, s, kind == i) { kind = i; offset = 0; scroll = 0f }

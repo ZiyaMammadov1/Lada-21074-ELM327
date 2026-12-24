@@ -84,3 +84,43 @@ class GpsOnlyTest {
         assertTrue(flowMs(jamSegments(t, log), Flow.JAM) >= 60_000)
     }
 }
+
+class MergeTest {
+    private val t0 = 1_700_000_000_000L
+    private fun min(m: Int) = t0 + m * 60_000L
+    private fun trip(id: String, from: Int, to: Int, dist: Double) = Trip(id).apply {
+        start = min(from).toDouble(); end = min(to).toDouble(); km = dist; done = true; maxSpd = dist * 10
+    }
+
+    @Test fun twoHalvesBecomeOneTripWithPause() {
+        val a = trip("trip_a", 0, 10, 5.0); val b = trip("trip_b", 30, 40, 3.0)
+        assertEquals("trip_a", previousOf(b, listOf(a, b))?.id)
+        assertEquals(null, previousOf(a, listOf(a, b)))
+        val la = TripLog((1..10).map { Sample(min(it), mapOf("km" to it * 0.5)) }, listOf(TripEvent(min(0), Ev.START, "a"), TripEvent(min(10), Ev.END, "a")))
+        val lb = TripLog((31..40).map { Sample(min(it), mapOf("km" to (it - 30) * 0.3)) }, listOf(TripEvent(min(30), Ev.START, "b"), TripEvent(min(40), Ev.END, "b")))
+        val (t, lines) = mergeTrips(a, la, b, lb)
+        assertEquals("trip_a", t.id)
+        assertEquals(8.0, t.totalKm, 1e-9)
+        assertEquals(50.0, t.maxSpd, 1e-9)
+        assertEquals(1_200_000.0, t.pausedMs, 1.0)
+        assertEquals(1_200_000.0, t.durMs, 1.0)
+        val log = parseLog(lines.asSequence())
+        assertEquals(8.0, log.samples.last().v["km"]!!, 1e-9)
+        assertEquals(listOf(Ev.START, Ev.PAUSE, Ev.PLAY, Ev.END), log.events.map { it.type })
+        assertEquals(listOf(Flow.FREE, Flow.PAUSE, Flow.SLOW), jamSegments(t, log).map { it.kind })
+    }
+
+    @Test fun finishedTripCanBeReopened() {
+        val r = TripRecorder(object : TripRecorder.Sink {
+            override fun line(id: String, line: String) {}
+            override fun summary(t: Trip) {}
+        })
+        r.start(t0, Snap())
+        val t = r.finish(min(10))!!
+        r.reopen(t, Snap(), min(25))
+        assertTrue(!t.done && !t.paused)
+        assertEquals(900_000.0, t.pausedMs, 1.0)
+        r.finish(min(35))
+        assertEquals(1_200_000.0, t.durMs, 1.0)
+    }
+}
