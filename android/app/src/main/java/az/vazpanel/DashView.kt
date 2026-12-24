@@ -43,6 +43,7 @@ class DashView(
     private val onAdapter: () -> Unit,
     private val onReconnect: () -> Unit,
     private val onClear: () -> Unit,
+    private val onStopObd: () -> Unit = {},
 ) : View(ctx) {
     private val W = 844f
     private val H = 390f
@@ -130,7 +131,15 @@ class DashView(
     private var conX = 0f
     private var shown = 0f
     private var hideAt = 0L
-    private val cClose = RectF(); private val cRe = RectF(); private val cDev = RectF()
+    private val cClose = RectF(); private val cRe = RectF(); private val cDev = RectF(); private val cStop = RectF()
+    /** Istifadeci adapterden imtina edib: qosulmaga cehd yoxdur, konsol ozu acilmir. */
+    var obdOff = false; private set
+
+    fun setObdOff(off: Boolean) {
+        obdOff = off
+        if (off) { conOpen = false; hideAt = 0L; snap = Snap(); lastSnapAt = 0L } else conOpen = true
+        invalidate()
+    }
 
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
     private val tp = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -433,6 +442,7 @@ class DashView(
 
         // CANLI + vaxt
         val (word, col) = when {
+            obdOff -> "OBD söndürülüb" to Pal.muted
             snap.ecu == Link.OK -> (if (snap.demo) "CANLI · DEMO" else "CANLI") to Pal.green
             snap.phone != Link.NO || snap.ecu != Link.NO || snap.stages.any { it == St.RUN } -> "QOŞULUR" to Pal.amber
             else -> "QOŞULMAYIB" to Pal.red
@@ -1200,7 +1210,12 @@ class DashView(
         smallBtn(c, cClose, "✕")
         val rw = textW("Yenidən qoşul", 12f, bold) + 22f
         cRe.set(cClose.left - 6f - rw, y0 + 9f, cClose.left - 6f, y0 + 35f)
-        smallBtn(c, cRe, "Yenidən qoşul")
+        smallBtn(c, cRe, if (obdOff) "Qoşul" else "Yenidən qoşul")
+        if (obdOff) cStop.setEmpty() else {
+            val stw = textW("Dayandır", 12f, bold) + 22f
+            cStop.set(cRe.left - 6f - stw, y0 + 9f, cRe.left - 6f, y0 + 35f)
+            smallBtn(c, cStop, "Dayandır")
+        }
 
         // 4 merhele + cihaz secimi
         val dw = textW("Cihaz seç", 11.5f, bold) + 20f
@@ -1332,6 +1347,7 @@ class DashView(
             when {
                 hit(cClose) -> conOpen = false
                 hit(cRe) -> { hideAt = 0L; onReconnect() }
+                hit(cStop) -> if (!obdOff) onStopObd()
                 hit(cDev) -> { hideAt = 0L; onAdapter() }
             }
         }

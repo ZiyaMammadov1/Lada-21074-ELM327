@@ -86,7 +86,7 @@ fun period(kind: Int, offset: Int, now: Long): Pair<Long, Long> {
 /** names: istifadecinin verdiyi adlar ("p:lat,lon" yerler, "v:tripId" yollar). */
 class RouteBook(list: List<RouteTrip> = emptyList(), private val names: Map<String, String> = emptyMap()) {
     val trips = list.sortedBy { it.start }
-    private val places = ArrayList<Place>()
+    val places = ArrayList<Place>()
 
     private fun place(p: Pt): Place = places.firstOrNull { d(it.at, p) <= 0.3 } ?: run {
         val saved = names.entries.firstOrNull { (k, _) ->
@@ -102,6 +102,9 @@ class RouteBook(list: List<RouteTrip> = emptyList(), private val names: Map<Stri
         for ((t, _, _) in v) groups.firstOrNull { samePath(it[0].path, t.path) }?.add(t) ?: groups.add(arrayListOf(t))
         Direction(k.first, k.second, groups.mapIndexed { i, g -> Variant(names["v:${g[0].id}"] ?: "Yol ${i + 1}", "v:${g[0].id}", g) })
     }.sortedByDescending { it.trips.size }
+
+    /** Bu yerde nece gedis baslayib ve ya bitib. */
+    fun visits(p: Place) = ends.count { it.second === p || it.third === p }
 
     fun label(t: RouteTrip): String {
         for (dir in directions) for (v in dir.variants) if (t in v.trips) return "${dir.name} · ${v.name}"

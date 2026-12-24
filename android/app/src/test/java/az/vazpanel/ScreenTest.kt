@@ -167,6 +167,25 @@ class ScreenTest {
         check("detal probka", v)
     }
 
+    @Test fun filtersByWeekdayAndStoppedObd() {
+        val v = view()
+        v.update(snap(now, 5)); v.conOpen = false; v.screen = 3
+        val day = java.util.Calendar.getInstance().apply { clear(); set(2026, 11, 23, 8, 0) }.timeInMillis   // cersenbe
+        v.trips.list = (0..9).map { Trip("t$it").apply { name = "x"; start = (day - it * 86_400_000L).toDouble(); end = start + 1_800_000; km = 5.0 } }
+        tap(v, 454f, 32f)
+        assertEquals(true, v.trips.filterOpen)
+        check("filtr", v)
+        tap(v, 411f, 181f)          // Cer.
+        tap(v, 726f, 355f)          // Goster
+        assertEquals(false, v.trips.filterOpen)
+        check("yalniz cersenbe", v)
+        tap(v, 335f, 32f)
+        check("muqayise filtrli", v)
+        v.screen = 0
+        v.setObdOff(true); check("obd sonduruLub", v)
+        v.conOpen = true; check("obd konsol", v)
+    }
+
     private fun pinchAndDrag(v: DashView) {
         fun send(a: Int, x: Float, y: Float) = v.onTouchEvent(android.view.MotionEvent.obtain(0, 0, a, x * 2, y * 2, 0))
         send(android.view.MotionEvent.ACTION_DOWN, 400f, 200f)
@@ -265,10 +284,12 @@ class ScreenTest {
             mapOf("p:40.4,49.8" to "Mənzil yerləşən bina", "p:40.4,49.9" to "İş yeri, Nizami küçəsi"))
         check("xerite", v)
         tap(v, 110f, 120f); check("xerite yaxin", v)
-        tap(v, 605f, 76f); check("yollar", v)
-        tap(v, 695f, 76f); check("hesabat", v)
+        tap(v, 480f, 76f); check("yollar", v)
+        tap(v, 580f, 76f); check("hesabat", v)
         tap(v, 260f, 120f); check("hesabat ay", v)
-        tap(v, 785f, 76f); check("cedvel", v)
+        tap(v, 680f, 76f); check("cedvel", v)
+        tap(v, 785f, 76f); check("yerler", v)
+        tap(v, 200f, 160f); check("yer secilib", v)
         tap(v, 100f, 32f)
         assertEquals(3, v.screen)
     }

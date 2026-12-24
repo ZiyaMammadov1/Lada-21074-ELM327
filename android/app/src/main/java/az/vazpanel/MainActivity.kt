@@ -54,9 +54,9 @@ class MainActivity : Activity(), TripHost {
         }
         recorder = TripRecorder(store)
         tiles = TileLoader(File(cacheDir, "map")) { dash.invalidate() }
-        dash = DashView(this, this, onAdapter = { pickDevice() }, onReconnect = { reconnect() }, onClear = {
+        dash = DashView(this, this, onAdapter = { pickDevice() }, onReconnect = { wantObd(); reconnect() }, onClear = {
             toast("Tətbiq yalnız oxuyur: ECU-ya heç nə yazılmır, ona görə xətalar buradan silinmir.")
-        })
+        }, onStopObd = { stopObd() })
         recorder.voltOff = prefs.getFloat("vOff", 0f).toDouble()
         recorder.fanC = fanTemp()
         recorder.engine = engine
@@ -67,8 +67,45 @@ class MainActivity : Activity(), TripHost {
         recorder.onNotice = { m, good -> dash.notice(m, if (good) Pal.green else Pal.amber) }
 
         // yarimciq trip varsa evvelce o berpa olunur, sonra adapter qosulur
-        openStore { reconnect() }
-        if (!hasGps()) requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION), 2)
+        if (!obdWanted()) dash.setObdOff(true)
+        openStore { askStartPermissions() }
+    }
+
+    /** Adapter yalniz istifadeci isteyende qosulur. */
+    private fun obdWanted() = prefs.getBoolean("obd", false)
+
+    private fun wantObd() {
+        prefs.edit().putBoolean("obd", true).apply()
+        if (dash.obdOff) dash.setObdOff(false)
+    }
+
+    private fun stopObd() {
+        prefs.edit().putBoolean("obd", false).apply()
+        source?.stopSource(); source = null
+        recorder.onSnap(Snap(demo = recorder.trip?.demo == true), System.currentTimeMillis())
+        dash.setObdOff(true)
+        dash.notice("OBD dayandırıldı · yenidən qoşmaq üçün Adapter düyməsi", Pal.amber)
+    }
+
+    /** Ilk acilisda lazim olan butun icazeler bir yerde istenilir. */
+    private fun askStartPermissions() {
+        val need = ArrayList<String>()
+        if (!hasGps()) need += listOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+        if (!hasBtPerm()) need += Manifest.permission.BLUETOOTH_CONNECT
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+            need += Manifest.permission.POST_NOTIFICATIONS
+        if (Build.VERSION.SDK_INT < 30 && !publicStorage()) need += Manifest.permission.WRITE_EXTERNAL_STORAGE
+        if (need.isEmpty()) afterPermissions() else requestPermissions(need.toTypedArray(), 4)
+    }
+
+    private fun afterPermissions() {
+        gpsOn()
+        syncStorage()
+        if (Build.VERSION.SDK_INT >= 30 && !publicStorage() && !prefs.getBoolean("askedStorage", false)) {
+            prefs.edit().putBoolean("askedStorage", true).apply()
+            askStorage()
+        }
+        if (obdWanted()) reconnect()
     }
 
     override fun tile(z: Int, x: Int, y: Int) = tiles.get(z, x, y)
@@ -394,6 +431,7 @@ class MainActivity : Activity(), TripHost {
 
     // Secilmis adapterle (ve ya demo ile) qosulmani sifirdan baslatir.
     private fun reconnect() {
+        if (!obdWanted()) return
         when (val saved = prefs.getString("dev", null)) {
             null -> pickDevice()
             "demo" -> start(DemoSource(::render))
@@ -429,6 +467,8 @@ class MainActivity : Activity(), TripHost {
     }
 
     private fun render(raw: Snap) {
+        // dayandirilandan sonra novbede qalan cavablar atilir
+        if (!obdWanted()) return
         val now = System.currentTimeMillis()
         demoMode = raw.demo
         rawVolt = if (raw.phone == Link.OK) TripRecorder.voltOf(raw) else null
@@ -655,6 +695,7 @@ class MainActivity : Activity(), TripHost {
                 if (recorder.trip?.demo == false && !hasGps()) toast("GPS icazəsi yoxdur: trip marşrutsuz yazılır.")
             }
             3 -> syncStorage()
+            4 -> afterPermissions()
         }
     }
 
@@ -669,6 +710,7 @@ class MainActivity : Activity(), TripHost {
         AlertDialog.Builder(this)
             .setTitle("OBD adapterini seçin")
             .setItems(names.toTypedArray()) { _, i ->
+                wantObd()
                 if (i == devs.size) {
                     prefs.edit().putString("dev", "demo").apply()
                     start(DemoSource(::render))

@@ -64,6 +64,9 @@ class TripScreen(private val d: DashView, private val host: TripHost) {
     // muqayise gorunusu
     var compare = false; private set
     private var daypart = 0
+    /** 0 = bazar ertesi; bos = butun gunler. */
+    private val days = HashSet<Int>()
+    var filterOpen = false; private set
     private val segs = HashMap<String, List<Seg>>()
     private val asked = HashSet<String>()
     private var detailSegs: List<Seg> = emptyList()
@@ -112,6 +115,7 @@ class TripScreen(private val d: DashView, private val host: TripHost) {
 
     /** Geri duymesi: true = ozu hell etdi. */
     fun back(): Boolean {
+        if (filterOpen) { filterOpen = false; d.invalidate(); return true }
         if (bigMap) { bigMap = false; d.invalidate(); return true }
         if (detail != null) { close(); d.invalidate(); return true }
         return false
@@ -134,7 +138,8 @@ class TripScreen(private val d: DashView, private val host: TripHost) {
         if (detail != null) drawDetail(c, detail!!)
         else {
             drawTop(c)
-            if (compare) drawCompare(c) else { drawCurrent(c); drawList(c) }
+            if (filterOpen) drawFilter(c)
+            else if (compare) drawCompare(c) else { drawCurrent(c); drawList(c) }
         }
     }
 
@@ -157,7 +162,48 @@ class TripScreen(private val d: DashView, private val host: TripHost) {
     /** Basliq setrindeki duymeler. */
     private fun drawTop(c: Canvas) {
         button(c, 146f, 18f, 262f, 46f, "Marşrutlar ›", Pal.blue) { d.screen = 9; host.loadRoutes() }
-        button(c, 270f, 18f, 400f, 46f, if (compare) "‹ Siyahı" else "Müqayisə ›", Pal.green) { compare = !compare; scroll = 0f }
+        button(c, 270f, 18f, 400f, 46f, if (compare) "‹ Siyahı" else "Müqayisə ›", Pal.green) { compare = !compare; filterOpen = false; scroll = 0f }
+        val n = activeFilters()
+        button(c, 408f, 18f, 500f, 46f, if (n > 0) "Filtr · $n" else "Filtr", if (n > 0) Pal.amber else Pal.muted) { filterOpen = !filterOpen }
+    }
+
+    private val dayparts = listOf("Bütün saatlar", "12:00-dək", "12:00-dan sonra")
+
+    private fun activeFilters() = listOf(period != 0, days.isNotEmpty(), daypart != 0, onlyLost, onlyGood).count { it }
+
+    private fun resetFilters() { period = 0; days.clear(); daypart = 0; onlyLost = false; onlyGood = false; scroll = 0f }
+
+    private fun filterText(): String {
+        val parts = ArrayList<String>()
+        if (period != 0) parts += periods[period]
+        if (days.isNotEmpty()) parts += days.sorted().joinToString(", ") { DAYS[it] }
+        if (daypart != 0) parts += dayparts[daypart]
+        if (onlyLost) parts += "kəsilmə olan"
+        if (onlyGood) parts += "xal 8+"
+        return if (parts.isEmpty()) "Bütün trip-lər" else parts.joinToString(" · ")
+    }
+
+    private fun pill(c: Canvas, x: Float, y: Float, w: Float, s: String, on: Boolean, run: () -> Unit) {
+        d.rr(c, x, y, x + w, y + 38f, 11f, if (on) withAlpha(Pal.green, 0.22f) else gray)
+        d.text(c, d.fit(s, 13.5f, w - 10f, d.bold), x + w / 2, y + 24f, 13.5f, if (on) Pal.green else d.soft, d.bold, Paint.Align.CENTER)
+        hit(x, y - 3f, x + w, y + 41f, run)
+    }
+
+    private fun drawFilter(c: Canvas) {
+        d.card(c, 84f, 62f, 832f, 378f)
+        fun label(s: String, y: Float) = d.text(c, s, 100f, y, 12f, Pal.muted, d.bold)
+        label("Dövr", 86f)
+        for ((i, s) in periods.withIndex()) pill(c, 100f + i * 120f, 94f, 112f, s, period == i) { period = i; scroll = 0f }
+        label("Həftənin günü (bir neçəsini seçmək olar)", 154f)
+        pill(c, 100f, 162f, 84f, "Hamısı", days.isEmpty()) { days.clear(); scroll = 0f }
+        for ((i, s) in DAYS.withIndex()) pill(c, 192f + i * 89f, 162f, 82f, s, i in days) { if (!days.remove(i)) days.add(i); scroll = 0f }
+        label("Çıxış saatı", 222f)
+        for ((i, s) in dayparts.withIndex()) pill(c, 100f + i * 168f, 230f, 160f, s, daypart == i) { daypart = i; scroll = 0f }
+        label("Yalnız", 290f)
+        pill(c, 100f, 298f, 160f, "Kəsilmə olan", onlyLost) { onlyLost = !onlyLost; scroll = 0f }
+        pill(c, 268f, 298f, 160f, "Sürüş xalı 8+", onlyGood) { onlyGood = !onlyGood; scroll = 0f }
+        button(c, 524f, 340f, 628f, 370f, "Sıfırla", Pal.muted) { resetFilters() }
+        button(c, 636f, 340f, 816f, 370f, "Göstər · ${filtered().size} trip", Pal.green) { filterOpen = false }
     }
 
     private fun button(c: Canvas, l: Float, t: Float, r: Float, b: Float, s: String, col: Int, run: () -> Unit) {
@@ -229,7 +275,11 @@ class TripScreen(private val d: DashView, private val host: TripHost) {
             3 -> cal.timeInMillis - 29 * 86_400_000L
             else -> 0L
         }
-        return list.filter { it.start >= from && (!onlyLost || it.lostN > 0) && (!onlyGood || it.score >= 8) }
+        return list.filter {
+            val at = it.start.toLong()
+            it.start >= from && (days.isEmpty() || weekday(at) in days) && (daypart == 0 || (minuteOfDay(at) < 720) == (daypart == 1)) &&
+                (!onlyLost || it.lostN > 0) && (!onlyGood || it.score >= 8)
+        }
     }
 
     /** OBD melumati olmayan trip ucun "0.00 L" yazilmir. */
@@ -245,19 +295,17 @@ class TripScreen(private val d: DashView, private val host: TripHost) {
 
     private fun drawList(c: Canvas) {
         d.card(c, 354f, 62f, 832f, 378f)
-        var x = 366f
-        for ((i, s) in periods.withIndex()) x = chip(c, x, 72f, s, period == i) { period = i; scroll = 0f }
-        x = chip(c, x + 6f, 72f, "Kəsilmə olan", onlyLost) { onlyLost = !onlyLost; scroll = 0f }
-        chip(c, x, 72f, "Xal 8+", onlyGood) { onlyGood = !onlyGood; scroll = 0f }
+        d.text(c, d.fit(filterText(), 12.5f, 370f, d.bold), 368f, 88f, 12.5f, if (activeFilters() > 0) Pal.amber else Pal.ink, d.bold)
+        if (activeFilters() > 0) chip(c, 750f, 72f, "✕ Sıfırla", false) { resetFilters() }
 
         val rows = filtered()
         val km = rows.sumOf { it.totalKm }; val l = rows.sumOf { it.liters }
-        d.text(c, "${rows.size} trip · ${n1(km)} km · ${n1(l)} L (adapterli hissə) · ${durLabel(rows.sumOf { it.durMs })}", 368f, 114f, 11f, Pal.muted)
+        d.text(c, "${rows.size} trip · ${n1(km)} km · ${n1(l)} L (adapterli hissə) · ${durLabel(rows.sumOf { it.durMs })}", 368f, 108f, 11f, Pal.muted)
         if (rows.isEmpty()) {
             d.text(c, if (list.isEmpty()) "Hələ trip yoxdur" else "Bu filtrə uyğun trip yoxdur", 593f, 230f, 13f, Pal.dim, d.med, Paint.Align.CENTER)
             return
         }
-        val top = 122f; val bot = 372f; val h = 50f
+        val top = 118f; val bot = 372f; val h = 50f
         maxScroll = max(0f, rows.size * h - (bot - top)); scroll = scroll.coerceIn(0f, maxScroll)
         c.save(); c.clipRect(356f, top, 830f, bot)
         for ((i, t) in rows.withIndex()) {
@@ -292,12 +340,10 @@ class TripScreen(private val d: DashView, private val host: TripHost) {
 
     private fun drawCompare(c: Canvas) {
         d.card(c, 84f, 62f, 832f, 378f)
-        var x = 96f
-        for ((i, s) in periods.withIndex()) x = chip(c, x, 70f, s, period == i) { period = i; scroll = 0f }
-        x += 10f
-        for ((i, s) in listOf("Bütün saatlar", "Səhər (12:00-dək)", "12:00-dan sonra").withIndex()) x = chip(c, x, 70f, s, daypart == i) { daypart = i; scroll = 0f }
+        d.text(c, d.fit(filterText(), 12.5f, 620f, d.bold), 96f, 88f, 12.5f, if (activeFilters() > 0) Pal.amber else Pal.ink, d.bold)
+        if (activeFilters() > 0) chip(c, 750f, 72f, "✕ Sıfırla", false) { resetFilters() }
 
-        val rows = filtered().filter { daypart == 0 || (minuteOfDay(it.start.toLong()) < 720) == (daypart == 1) }
+        val rows = filtered()
         if (rows.isEmpty()) {
             d.text(c, "Bu filtrə uyğun trip yoxdur", 458f, 230f, 13f, Pal.dim, d.med, Paint.Align.CENTER)
             return
