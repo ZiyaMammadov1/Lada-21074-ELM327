@@ -139,10 +139,14 @@ class ScreenTest {
         check("detal xerite ve qrafik", v)
         tap(v, 600f, 310f)
         check("detal kursor", v)
-        for (s in listOf("Gedişat", "Xal", "Xəritə")) { press(v, s); check("detal $s", v) }
+        press(v, "Xal ›")
+        assertEquals(true, v.trips.scoreOpen)
+        check("xal sebebleri", v)
+        press(v, "✕ Bağla")
+        tap(v, 600f, 325f)
+        check("xeberdarliq zolagi", v)
         press(v, "⤢")
         assertEquals(true, v.trips.wide)
-        for (s in listOf("Gedişat", "Xal", "Xəritə")) { press(v, s); check("genis detal $s", v) }
         tap(v, 300f, 310f)
         check("genis kursor", v)
     }

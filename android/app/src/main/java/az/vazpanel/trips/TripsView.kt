@@ -51,8 +51,9 @@ class TripsView(d: DashView, private val host: TripsHost, private val filter: Tr
 
     // detal
     private var cursor = 0L
-    private var tab = 0
-    private var evScroll = 0f; private var evMax = 0f
+    /** Xalin sebebleri aciqdir. */
+    var scoreOpen = false; private set
+    private var warns: List<TripEvent> = emptyList()
     private var t0 = 0L; private var t1 = 1L
     private val pSpd = Path()
     private var pts: List<Sample> = emptyList()
@@ -67,14 +68,15 @@ class TripsView(d: DashView, private val host: TripsHost, private val filter: Tr
 
     private val cx0 get() = dl + 12f
     private val cx1 get() = dr - 12f
-    private val cy0 = 292f; private val cy1 = 326f   // qrafik sahesi
+    private val cy0 = 292f; private val cy1 = 314f   // qrafik sahesi
+    private val wy = 325f                                  // xeberdarliq zolagi
 
     private fun n1(x: Double) = String.format(Locale.US, "%.1f", x)
     private fun n2(x: Double) = String.format(Locale.US, "%.2f", x)
     private fun scoreCol(s: Double) = when { s <= 0 -> Pal.dim; s >= 8 -> Pal.green; s >= 6 -> Pal.yellow; s >= 4 -> Pal.orange; else -> Pal.red }
 
     fun open(t: Trip) {
-        detail = t; log = null; evScroll = 0f; detailSegs = emptyList(); score = if (t.taxi) Score(null, emptyList()) else scoreTrip(t)
+        detail = t; log = null; scoreOpen = false; warns = emptyList(); detailSegs = emptyList(); score = if (t.taxi) Score(null, emptyList()) else scoreTrip(t)
         host.loadTrip(t.id) { l -> if (detail === t) { log = l; prepare(t, l); d.invalidate() } }
         d.invalidate()
     }
@@ -89,6 +91,7 @@ class TripsView(d: DashView, private val host: TripsHost, private val filter: Tr
     override fun back(): Boolean {
         if (filterOpen) { filterOpen = false; d.invalidate(); return true }
         if (parking) { if (!car.back()) parking = false; d.invalidate(); return true }
+        if (scoreOpen) { scoreOpen = false; d.invalidate(); return true }
         if (wide) { wide = false; d.invalidate(); return true }
         return false
     }
@@ -233,6 +236,8 @@ class TripsView(d: DashView, private val host: TripsHost, private val filter: Tr
         // OBD hec olmayan trip-de butun qrafik "baglanti yoxdur" kimi boyanmir
         if (t.dataMs == 0.0) gaps = emptyList()
         detailSegs = jamSegments(t, l)
+        // yalniz tehlukeli hallar: qizma, gerginlik, ventilyator, xeta kodu
+        warns = l.events.filter { it.type == Ev.WARN }
     }
 
     private fun drawMap(c: Canvas, box: RectF) {
@@ -282,22 +287,22 @@ class TripsView(d: DashView, private val host: TripsHost, private val filter: Tr
                 "Probka" to durLabel(flowMs(detailSegs, Flow.JAM).toDouble()),
             ) else listOf(
                 "Benzin" to (t.avg?.let { "${fuel(t)} · ${n1(it)} L/100" } ?: fuel(t)),
-                "Xal" to (if (t.score > 0) "${n1(t.score)}/10" else "--"),
+                "Xal ›" to (if (t.score > 0) "${n1(t.score)}/10" else "--"),
             )
             var tx = dl + 12f
             for ((i, e) in tiles.withIndex()) {
                 val w = floatArrayOf(92f, 112f, 170f, 68f)[i]
                 d.text(c, e.first, tx, 112f, 10f, Pal.muted)
                 d.text(c, d.fit(e.second, 13f, w - 6f, d.bold), tx, 129f, 13f, if (i == 3 && !gpsOnly) scoreCol(t.score) else Pal.ink, d.bold)
+                if (i == 3 && !gpsOnly) hit(tx - 6f, 100f, dr, 136f) { scoreOpen = !scoreOpen }
                 tx += w
             }
         }
-        val tabsY = if (wide) 102f else 136f
-        var x = dl + 10f
-        for ((i, s) in listOf("Xəritə", "Gedişat", "Xal").withIndex()) x = chip(c, x, tabsY, s, tab == i) { tab = i; evScroll = 0f }
         val l = log
         if (l == null) { empty(c, (dl + dr) / 2, 260f, "Yüklənir…"); return }
-        when (tab) { 0 -> { drawRoute(c, t, tabsY + 28f); drawChart(c, l) }; 1 -> drawTimeline(c, l); else -> drawScore(c) }
+        if (scoreOpen && !wide) { drawScore(c); return }
+        drawRoute(c, t, if (wide) 102f else 138f)
+        drawChart(c, l)
     }
 
     /** Xeritenin altinda: suret xetti ve yol zolagi. Barmaqla surusdurende xeritedeki noqte de gedir. */
@@ -310,13 +315,18 @@ class TripsView(d: DashView, private val host: TripsHost, private val filter: Tr
         d.text(c, "Sürət", cx1, 286f, 9.5f, Pal.blue, d.bold, Paint.Align.RIGHT)
         p.style = Paint.Style.FILL; p.color = withAlpha(Pal.red, 0.16f)
         for ((a, b) in gaps) c.drawRect(xOf(a), cy0, max(xOf(a) + 1.5f, xOf(b)), cy1, p)
-        for (s in detailSegs) { p.color = flowCol(s.kind); c.drawRect(xOf(s.from), cy1 + 4f, xOf(s.to), cy1 + 11f, p) }
+        for (s in detailSegs) { p.color = flowCol(s.kind); c.drawRect(xOf(s.from), 336f, xOf(s.to), 343f, p) }
         p.color = Pal.line
         for (y in floatArrayOf(cy0, cy1)) c.drawRect(cx0, y, cx1, y + 0.8f, p)
         line(c, pSpd, Pal.blue, 1.8f)
         val cx = xOf(cursor)
         p.style = Paint.Style.FILL; p.color = Pal.ink
-        c.drawRect(cx - 0.8f, cy0 - 2f, cx + 0.8f, cy1 + 11f, p); c.drawCircle(cx, cy0 - 2f, 3.5f, p)
+        c.drawRect(cx - 0.8f, cy0 - 2f, cx + 0.8f, 343f, p); c.drawCircle(cx, cy0 - 2f, 3.5f, p)
+        // ayrica zolaq: xeberdarliq noqteleri xetle qarismir
+        for (e in warns) {
+            p.color = Color.rgb(14, 17, 22); c.drawCircle(xOf(e.t), wy, 7f, p)
+            p.color = warnCol(e); c.drawCircle(xOf(e.t), wy, 5.5f, p)
+        }
 
         // secilmis an: bir setir
         val s = near(l)
@@ -327,41 +337,13 @@ class TripsView(d: DashView, private val host: TripsHost, private val filter: Tr
             if (noLink) "adapter bağlantısı yox idi" else null)
         val w = d.text(c, hms.format(Date(cursor)), cx0, 357f, 13f, Pal.ink, d.bold)
         d.text(c, d.fit(if (parts.isEmpty()) "məlumat yoxdur" else parts.joinToString(" · "), 12f, cx1 - cx0 - w - 12f), cx0 + w + 12f, 357f, 12f, if (noLink) Pal.red else d.soft)
-        d.text(c, "Qrafikdə barmağınızı sürüşdürün: xəritədə yeri görünür", cx0, 373f, 9.5f, Pal.dim)
+        val at = warns.filter { abs(xOf(it.t) - cx) <= 4f }
+        if (at.isNotEmpty()) d.text(c, d.fit(at.joinToString(" · ") { it.msg }, 11f, cx1 - cx0, d.bold), cx0, 373f, 11f, warnCol(at[0]), d.bold)
+        else d.text(c, if (warns.isEmpty()) "Qrafikdə barmağınızı sürüşdürün: xəritədə yeri görünür"
+            else "Xəbərdarlıq: ${warns.size}. Nöqtəyə toxunun.", cx0, 373f, 9.5f, if (warns.isEmpty()) Pal.dim else Pal.amber)
     }
 
-    private fun evCol(e: Ev) = when (e) {
-        Ev.LOST -> Pal.red; Ev.BACK -> Pal.green; Ev.WARN -> Pal.yellow; Ev.DRIVE -> Pal.orange; Ev.APP -> Pal.purple; else -> Pal.blue
-    }
-
-    private class Row(val at: Long, val col: Int, val msg: String, val seek: Long)
-
-    /** Probkalar, fasileler ve xeberdarliqlar vaxt sirasi ile. */
-    private fun drawTimeline(c: Canvas, l: TripLog) {
-        val s = detailSegs
-        d.text(c, "Probka ${durLabel(flowMs(s, Flow.JAM).toDouble())} · yavaş ${durLabel(flowMs(s, Flow.SLOW).toDouble())}", dl + 12f, 176f, 11.5f, Pal.ink, d.bold)
-        val rows = (l.events.map { Row(it.t, evCol(it.type), it.msg, it.t) } +
-            s.filter { it.kind == Flow.JAM || it.kind == Flow.SLOW }.map {
-                Row(it.from, flowCol(it.kind), "${it.kind.title} ${hm(it.from)}–${hm(it.to)} · ${durLabel(it.ms.toDouble())}", it.from + min(it.ms / 2, 30_000L))
-            }).sortedBy { it.at }
-        val top = 186f; val bot = 372f
-        val tw = dr - dl - 96f
-        val hs = rows.map { 8f + d.wrap(it.msg, 11f, tw).size * 14f }
-        evMax = max(0f, hs.sum() - (bot - top)); evScroll = evScroll.coerceIn(0f, evMax)
-        var y = top - evScroll
-        for ((i, e) in rows.withIndex()) {
-            val h = hs[i]
-            if (y >= top - 0.5f && y + h <= bot + 0.5f) {
-                if (e.seek == cursor) d.rr(c, dl + 6f, y, dr - 6f, y + h, 6f, gray)
-                p.style = Paint.Style.FILL; p.color = e.col; c.drawCircle(dl + 16f, y + 12f, 3f, p)
-                d.text(c, hms.format(Date(e.at)), dl + 24f, y + 16f, 10.5f, Pal.muted, d.mono)
-                for ((j, line) in d.wrap(e.msg, 11f, tw).withIndex()) d.text(c, line, dl + 86f, y + 16f + j * 14f, 11f, d.soft)
-                // hadiseye toxunanda qrafik ve xerite hemin ana kecir
-                hit(dl, y, dr, y + h) { cursor = e.seek }
-            }
-            y += h
-        }
-    }
+    private fun warnCol(e: TripEvent) = if (e.msg.startsWith("Xəta kodu")) Pal.yellow else Pal.red
 
     private fun drawRoute(c: Canvas, t: Trip, top: Float) {
         if (!hasRoute) { empty(c, (dl + dr) / 2, (top + 272f) / 2, "GPS marşrutu yazılmayıb"); return }
@@ -370,13 +352,15 @@ class TripsView(d: DashView, private val host: TripsHost, private val filter: Tr
     }
 
     private fun drawScore(c: Canvas) {
+        button(c, dr - 100f, 144f, dr - 10f, 170f, "✕ Bağla", Pal.muted) { scoreOpen = false }
+        d.text(c, "Nəyə görə xal çıxılıb", dl + 14f, 161f, 12.5f, Pal.ink, d.bold)
         val total = score.total
         if (total == null) {
             empty(c, (dl + dr) / 2, 240f, "Xal üçün məlumat azdır")
             d.text(c, "(ən azı 0.5 km və 1 dəqiqə lazımdır)", (dl + dr) / 2, 260f, 10.5f, Pal.dim, d.reg, Paint.Align.CENTER); return
         }
         for ((i, s) in score.parts.withIndex()) {
-            val y = 176f + i * 25f
+            val y = 190f + i * 25f
             d.text(c, d.fit(s.name, 11f, 190f), dl + 14f, y, 11f, d.soft)
             d.text(c, d.fit(s.note, 10f, 260f), dl + 14f, y + 11.5f, 10f, Pal.dim)
             d.text(c, if (s.minus > 0) "−${n1(s.minus)}" else "0", dr - 14f, y + 5f, 13f, if (s.minus > 0) Pal.red else Pal.green, d.bold, Paint.Align.RIGHT)
@@ -384,7 +368,7 @@ class TripsView(d: DashView, private val host: TripsHost, private val filter: Tr
     }
 
     // ================= toxunma =================
-    private fun inChart(x: Float, y: Float) = detail != null && !filterOpen && tab == 0 && log != null &&
+    private fun inChart(x: Float, y: Float) = detail != null && !filterOpen && !scoreOpen && log != null &&
         x >= dl && x <= dr && !parking && y >= 280f && y <= 345f
 
     /** Masin paneli acikken saga toxunuslar ona gedir. */
@@ -407,8 +391,11 @@ class TripsView(d: DashView, private val host: TripsHost, private val filter: Tr
 
     override fun drag(dy: Float) {
         if (!filterOpen && !wide && downX < 360f) super.drag(dy)
-        else if (tab == 1) evScroll = (evScroll + dy).coerceIn(0f, evMax)
     }
 
-    private fun seek(x: Float) { cursor = t0 + ((t1 - t0) * ((x - cx0) / (cx1 - cx0)).coerceIn(0f, 1f).toDouble()).toLong() }
+    private fun seek(x: Float) {
+        // xeberdarliq zolaginda barmaq noqteye yapisir
+        val near = if (downY in 316f..335f) warns.minByOrNull { abs(xOf(it.t) - x) }?.takeIf { abs(xOf(it.t) - x) <= 16f } else null
+        cursor = near?.t ?: (t0 + ((t1 - t0) * ((x - cx0) / (cx1 - cx0)).coerceIn(0f, 1f).toDouble()).toLong())
+    }
 }
