@@ -42,6 +42,13 @@ class MapPane(private val d: DashView, private val tile: (Int, Int, Int) -> andr
 
     fun reset() { key = "" }
 
+    /** Noqte gorunmurse, xerite onu ortaya getirir (miqyas deyismir). */
+    fun follow(pt: Pt) {
+        val px = x(pt); val py = y(pt)
+        if (px > box.left + 20 && px < box.right - 20 && py > box.top + 20 && py < box.bottom - 20) return
+        cx = mercX(pt.lon, 0); cy = mercY(pt.lat, 0)
+    }
+
     /** Xeritenin ortasindaki noqte (yer secmek ucun). */
     fun center() = Pt(Math.toDegrees(kotlin.math.atan(kotlin.math.sinh(Math.PI * (1 - cy / 128.0)))), cx / 256.0 * 360 - 180)
 

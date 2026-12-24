@@ -63,7 +63,7 @@ class TripsView(d: DashView, private val host: TripsHost) : SectionView(d) {
     private var tab = 0
     private var evScroll = 0f; private var evMax = 0f
     private var t0 = 0L; private var t1 = 1L
-    private val pSpd = Path(); private val pTmp = Path(); private val pRpm = Path()
+    private val pSpd = Path()
     private var pts: List<Sample> = emptyList()
     private val hasRoute get() = pts.size >= 2
     private var gaps: List<Pair<Long, Long>> = emptyList()
@@ -76,7 +76,7 @@ class TripsView(d: DashView, private val host: TripsHost) : SectionView(d) {
 
     private val cx0 get() = dl + 12f
     private val cx1 get() = dr - 12f
-    private val cy0 = 194f; private val cy1 = 252f   // qrafik sahesi
+    private val cy0 = 292f; private val cy1 = 326f   // qrafik sahesi
 
     private fun n1(x: Double) = String.format(Locale.US, "%.1f", x)
     private fun n2(x: Double) = String.format(Locale.US, "%.2f", x)
@@ -182,12 +182,17 @@ class TripsView(d: DashView, private val host: TripsHost) : SectionView(d) {
         val state = if (t.paused) "Fasilə · ${durLabel(now - t.pauseAt)}" else if (link) (if (t.taxi) "Taksi yazılır" else "Trip yazılır") else "Adaptersiz: GPS yazır"
         d.text(c, d.fit(state + (if (t.demo) " · demo" else "") + gps, 11f, 240f, d.bold), 108f, 78f, 11f, if (link) Pal.green else Pal.amber, d.bold)
         val time = clock((if (t.paused) t.pauseAt else now.toDouble()) - t.start - t.pausedMs)
-        d.text(c, "${n1(r.kmNow(now))} km · $time", 96f, 100f, 18f, Pal.ink, d.bold)
-        actions(c, 92f, 348f, 107f, listOf(
+        // esas reqem: bu gedisde yandirilan benzin
+        val burned = if (t.taxi || t.dataMs == 0.0) "--" else "${n2(t.liters)} L"
+        d.text(c, burned, 94f, 108f, 26f, Pal.ink, d.bold)
+        d.text(c, "yanan benzin", 96f, 122f, 10f, Pal.muted)
+        d.text(c, "${n1(r.kmNow(now))} km", 344f, 100f, 14f, Pal.ink, d.bold, Paint.Align.RIGHT)
+        d.text(c, time, 344f, 118f, 12f, d.soft, d.reg, Paint.Align.RIGHT)
+        actions(c, 92f, 348f, 128f, listOf(
             if (t.paused) Triple("Davam et", Pal.green, { host.resumeTrip() }) else Triple("Fasilə", Pal.amber, { host.pauseTrip() }),
             Triple("Bitir", Pal.red, { host.stopTrip() }),
         ))
-        return 143f
+        return 164f
     }
 
     private fun clock(ms: Double): String {
@@ -359,7 +364,7 @@ class TripsView(d: DashView, private val host: TripsHost) : SectionView(d) {
                 last = s.t
             }
         }
-        line(pSpd, "spd", vMax); line(pTmp, "tmp", 120.0); line(pRpm, "rpm", 7000.0)
+        line(pSpd, "spd", vMax)
 
         val g = ArrayList<Pair<Long, Long>>()
         var from = 0L
@@ -419,76 +424,61 @@ class TripsView(d: DashView, private val host: TripsHost) : SectionView(d) {
         d.text(c, d.fit(t.label + (if (t.demo) " (demo)" else "") + "  ✎", 13.5f, bx - dl - 18f, d.bold), dl + 12f, 87f, 13.5f, Pal.ink, d.bold)
         hit(dl, 64f, bx, 100f) { host.renameTrip(t) }
 
-        var tiles = listOf(
-            "Məsafə" to "${n1(t.totalKm)} km", "Müddət" to durLabel(t.durMs), "Yanacaq" to fuel(t),
-            "L/100 km" to (t.avg?.let { n1(it) } ?: "--"), "Maks" to "${t.maxSpd.toInt()} km/s",
-            "Xal" to (if (t.score > 0) "${n1(t.score)}/10" else "--"),
-        )
-        // adaptersiz trip: yanacaq ve xal evezine GPS-den cixan gostericiler
-        val gpsOnly = t.dataMs == 0.0
-        if (gpsOnly) tiles = tiles.take(2) + listOf(
-            "Orta sürət" to (if (t.durMs > 60_000) "${(t.totalKm / (t.durMs / 3.6e6)).toInt()} km/s" else "--"),
-            "Maks" to "${t.maxSpd.toInt()} km/s",
-            "Probka" to durLabel(flowMs(detailSegs, Flow.JAM).toDouble()),
-            "Yavaş" to durLabel(flowMs(detailSegs, Flow.SLOW).toDouble()))
-        val tw = (dr - dl - 20f) / 6
-        for ((i, e) in tiles.withIndex()) {
-            val x = dl + 12f + i * tw
-            d.text(c, e.first, x, 112f, 10f, Pal.muted)
-            d.text(c, d.fit(e.second, 12.5f, tw - 4f, d.bold), x, 128f, 12.5f, if (i == 5 && !gpsOnly) scoreCol(t.score) else Pal.ink, d.bold)
+        // genis rejimde reqemler gizlenir, xeriteye yer qalir
+        if (!wide) {
+            // adaptersiz trip: benzin ve xal evezine GPS-den cixan gostericiler
+            val gpsOnly = t.dataMs == 0.0
+            val tiles = listOf("Məsafə" to "${n1(t.totalKm)} km", "Müddət" to durLabel(t.durMs)) + if (gpsOnly) listOf(
+                "Orta sürət" to (if (t.durMs > 60_000) "${(t.totalKm / (t.durMs / 3.6e6)).toInt()} km/s" else "--"),
+                "Probka" to durLabel(flowMs(detailSegs, Flow.JAM).toDouble()),
+            ) else listOf(
+                "Benzin" to (t.avg?.let { "${fuel(t)} · ${n1(it)} L/100" } ?: fuel(t)),
+                "Xal" to (if (t.score > 0) "${n1(t.score)}/10" else "--"),
+            )
+            var tx = dl + 12f
+            for ((i, e) in tiles.withIndex()) {
+                val w = floatArrayOf(92f, 112f, 170f, 68f)[i]
+                d.text(c, e.first, tx, 112f, 10f, Pal.muted)
+                d.text(c, d.fit(e.second, 13f, w - 6f, d.bold), tx, 129f, 13f, if (i == 3 && !gpsOnly) scoreCol(t.score) else Pal.ink, d.bold)
+                tx += w
+            }
         }
+        val tabsY = if (wide) 102f else 136f
         var x = dl + 10f
-        for ((i, s) in listOf("Xəritə", "Qrafik", "Gedişat", "Xal").withIndex()) x = chip(c, x, 136f, s, tab == i) { tab = i; evScroll = 0f }
+        for ((i, s) in listOf("Xəritə", "Gedişat", "Xal").withIndex()) x = chip(c, x, tabsY, s, tab == i) { tab = i; evScroll = 0f }
         val l = log
         if (l == null) { empty(c, (dl + dr) / 2, 260f, "Yüklənir…"); return }
-        when (tab) { 0 -> drawRoute(c, t); 1 -> drawChart(c, l); 2 -> drawTimeline(c, l); else -> drawScore(c) }
+        when (tab) { 0 -> { drawRoute(c, t, tabsY + 28f); drawChart(c, l) }; 1 -> drawTimeline(c, l); else -> drawScore(c) }
     }
 
+    /** Xeritenin altinda: suret xetti ve yol zolagi. Barmaqla surusdurende xeritedeki noqte de gedir. */
     private fun drawChart(c: Canvas, l: TripLog) {
-        // iki izah setri: yuxaridaki xetler ve qrafikin altindaki yol zolagi
-        var lx = cx0 + 40f
-        d.text(c, "Xətlər:", cx0, 172.5f, 10f, Pal.ink, d.bold)
-        for ((s, col) in listOf("Sürət" to Pal.blue, "Dövr" to Pal.purple, "Temperatur" to Pal.green, "Bağlantı yoxdur" to Pal.red)) {
-            p.style = Paint.Style.FILL; p.color = col; c.drawRect(lx, 168f, lx + 10f, 170.5f, p)
-            lx += 14f + d.text(c, s, lx + 14f, 172.5f, 10f, Pal.muted) + 12f
-        }
-        lx = cx0 + 40f
-        d.text(c, "Yol:", cx0, 186.5f, 10f, Pal.ink, d.bold)
+        var lx = cx0
         for (k in Flow.values()) {
-            val s = k.title + when (k) { Flow.SLOW -> " (10–25)"; Flow.JAM -> " (<10 km/s)"; else -> "" }
-            p.style = Paint.Style.FILL; p.color = flowCol(k); c.drawRect(lx, 180f, lx + 10f, 186f, p)
-            lx += 14f + d.text(c, s, lx + 14f, 186.5f, 10f, Pal.muted) + 12f
+            p.style = Paint.Style.FILL; p.color = flowCol(k); c.drawRect(lx, 279f, lx + 8f, 285f, p)
+            lx += 11f + d.text(c, k.title, lx + 11f, 286f, 9.5f, Pal.muted) + 10f
         }
+        d.text(c, "Sürət", cx1, 286f, 9.5f, Pal.blue, d.bold, Paint.Align.RIGHT)
         p.style = Paint.Style.FILL; p.color = withAlpha(Pal.red, 0.16f)
         for ((a, b) in gaps) c.drawRect(xOf(a), cy0, max(xOf(a) + 1.5f, xOf(b)), cy1, p)
-        for (s in detailSegs) { p.color = flowCol(s.kind); c.drawRect(xOf(s.from), cy1 + 6f, xOf(s.to), cy1 + 13f, p) }
+        for (s in detailSegs) { p.color = flowCol(s.kind); c.drawRect(xOf(s.from), cy1 + 4f, xOf(s.to), cy1 + 11f, p) }
         p.color = Pal.line
-        for (i in 0..3) { val y = cy0 + (cy1 - cy0) * i / 3f; c.drawRect(cx0, y, cx1, y + 0.8f, p) }
-        // xetler 0..1 araliginda hazirlanib: eni deyisende yeniden hesablamaq lazim deyil
-        line(c, pRpm, withAlpha(Pal.purple, 0.7f), 1.2f); line(c, pTmp, Pal.green, 1.4f); line(c, pSpd, Pal.blue, 1.8f)
+        for (y in floatArrayOf(cy0, cy1)) c.drawRect(cx0, y, cx1, y + 0.8f, p)
+        line(c, pSpd, Pal.blue, 1.8f)
         val cx = xOf(cursor)
         p.style = Paint.Style.FILL; p.color = Pal.ink
-        c.drawRect(cx - 0.8f, cy0 - 2f, cx + 0.8f, cy1 + 2f, p); c.drawCircle(cx, cy1 + 2f, 4f, p)
+        c.drawRect(cx - 0.8f, cy0 - 2f, cx + 0.8f, cy1 + 11f, p); c.drawCircle(cx, cy0 - 2f, 3.5f, p)
 
-        // secilmis anda butun parametrler
-        d.text(c, hms.format(Date(cursor)), cx0, 282f, 13f, Pal.ink, d.bold)
+        // secilmis an: bir setir
         val s = near(l)
         val v = if (s != null && abs(s.t - cursor) <= 6000) s.v else emptyMap()
+        fun g(k: String, dp: Int, u: String): String? = v[k]?.let { String.format(Locale.US, "%.${dp}f", it) + u }
         val noLink = gaps.any { cursor >= it.first && cursor <= it.second }
-        d.text(c, if (noLink) "Bu anda adapterlə bağlantı yox idi" else if (log?.samples?.any { "spd" in it.v } != true) "Adaptersiz trip: sürət və yer GPS-dəndir" else "Vaxtı seçmək üçün barmağınızı qrafikdə sürüşdürün",
-            cx0 + 72f, 282f, 10.5f, if (noLink) Pal.red else Pal.dim)
-        fun g(k: String, dp: Int, u: String): String = v[k]?.let { String.format(Locale.US, "%.${dp}f", it) + u } ?: "--"
-        val cells = listOf(
-            "Sürət" to (if ("spd" in v) g("spd", 0, " km/s") else g("gs", 0, " km/s")), "Dövr" to g("rpm", 0, ""), "Temperatur" to g("tmp", 0, "°C"),
-            "Gərginlik" to g("vlt", 1, " V"), "Drossel" to g("thr", 0, " %"), "Yüklənmə" to g("lod", 0, " %"),
-            "Sərfiyyat" to g("lh", 1, " L/saat"), "Məsafə" to g("km", 1, " km"), "Yanacaq" to g("l", 2, " L"),
-        )
-        for ((i, e) in cells.withIndex()) {
-            val w = (cx1 - cx0) / 5
-            val x = cx0 + (i % 5) * w; val y = 304f + (i / 5) * 36f
-            d.text(c, d.fit(e.first, 10f, w - 4f), x, y, 10f, Pal.muted)
-            d.text(c, d.fit(e.second, 12f, w - 4f, d.bold), x, y + 15f, 12f, Pal.ink, d.bold)
-        }
+        val parts = listOfNotNull(g("spd", 0, " km/s") ?: g("gs", 0, " km/s"), g("rpm", 0, " dövr"), g("tmp", 0, "°C"), g("l", 2, " L yanıb"),
+            if (noLink) "adapter bağlantısı yox idi" else null)
+        val w = d.text(c, hms.format(Date(cursor)), cx0, 357f, 13f, Pal.ink, d.bold)
+        d.text(c, d.fit(if (parts.isEmpty()) "məlumat yoxdur" else parts.joinToString(" · "), 12f, cx1 - cx0 - w - 12f), cx0 + w + 12f, 357f, 12f, if (noLink) Pal.red else d.soft)
+        d.text(c, "Qrafikdə barmağınızı sürüşdürün: xəritədə yeri görünür", cx0, 373f, 9.5f, Pal.dim)
     }
 
     private fun evCol(e: Ev) = when (e) {
@@ -524,12 +514,10 @@ class TripsView(d: DashView, private val host: TripsHost) : SectionView(d) {
         }
     }
 
-    private fun drawRoute(c: Canvas, t: Trip) {
-        if (!hasRoute) { empty(c, (dl + dr) / 2, 260f, "GPS marşrutu yazılmayıb"); return }
-        val box = RectF(dl + 8f, 164f, dr - 8f, 356f)
-        drawMap(c, box)
+    private fun drawRoute(c: Canvas, t: Trip, top: Float) {
+        if (!hasRoute) { empty(c, (dl + dr) / 2, (top + 272f) / 2, "GPS marşrutu yazılmayıb"); return }
+        drawMap(c, RectF(dl + 8f, top, dr - 8f, 272f))
         pane.buttons(c) { l, t2, r, b, run -> hit(l, t2, r, b, run) }
-        d.text(c, "GPS yolu ${n1(t.gpsKm)} km", dl + 12f, 371f, 10.5f, Pal.muted)
     }
 
     private fun drawScore(c: Canvas) {
@@ -547,19 +535,23 @@ class TripsView(d: DashView, private val host: TripsHost) : SectionView(d) {
     }
 
     // ================= toxunma =================
-    private fun inChart(x: Float, y: Float) = detail != null && !compare && !filterOpen && tab == 1 && log != null &&
-        x >= dl && x <= dr && y >= 190f && y <= 272f
+    private fun inChart(x: Float, y: Float) = detail != null && !compare && !filterOpen && tab == 0 && log != null &&
+        x >= dl && x <= dr && y >= 280f && y <= 345f
 
     /** Qrafikde barmaq vaxti secir. */
     override fun captured(action: Int, x: Float, y: Float): Boolean {
         if (!inChart(downX, downY)) return false
-        if (action != MotionEvent.ACTION_UP) seek(x)
+        if (action != MotionEvent.ACTION_UP) {
+            seek(x)
+            // secilen an xeritede gorunsun
+            pts.minByOrNull { abs(it.t - cursor) }?.let { pane.follow(Pt(it.v["lat"]!!, it.v["lon"]!!)) }
+        }
         return true
     }
 
     override fun drag(dy: Float) {
         if (compare || (!filterOpen && !wide && downX < 360f)) super.drag(dy)
-        else if (tab == 2) evScroll = (evScroll + dy).coerceIn(0f, evMax)
+        else if (tab == 1) evScroll = (evScroll + dy).coerceIn(0f, evMax)
     }
 
     private fun seek(x: Float) { cursor = t0 + ((t1 - t0) * ((x - cx0) / (cx1 - cx0)).coerceIn(0f, 1f).toDouble()).toLong() }

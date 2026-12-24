@@ -138,19 +138,15 @@ class ScreenTest {
         v.trips.list = listOf(t, Trip("trip_b").apply { name = "Gündüz gedişi, cənub-şərq · 21 dek 13:05"; start = 1.0; end = 5e6; km = 12.0; liters = 1.1; score = 8.4 })
         check("gedisler", v)
         v.trips.open(t)
-        for ((i, x) in listOf(398f, 460f, 525f, 580f).withIndex()) {
-            tap(v, x, 148f)
-            check("detal tab $i", v)
-        }
-        tap(v, 460f, 148f)
-        tap(v, 600f, 220f)
+        check("detal xerite ve qrafik", v)
+        tap(v, 600f, 310f)
         check("detal kursor", v)
+        for (s in listOf("Gedişat", "Xal", "Xəritə")) { press(v, s); check("detal $s", v) }
         tap(v, 810f, 82f)
         assertEquals(true, v.trips.wide)
-        for ((i, x) in listOf(118f, 180f, 245f, 300f).withIndex()) {
-            tap(v, x, 148f)
-            check("genis detal tab $i", v)
-        }
+        for (s in listOf("Gedişat", "Xal", "Xəritə")) { press(v, s); check("genis detal $s", v) }
+        tap(v, 300f, 310f)
+        check("genis kursor", v)
     }
 
     @Test fun pauseCompareAndBigMap() {
