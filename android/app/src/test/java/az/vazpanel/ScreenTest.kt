@@ -181,6 +181,7 @@ class ScreenTest {
         tap(v, 726f, 355f)          // Goster
         assertEquals(false, v.trips.filterOpen)
         check("yalniz cersenbe", v)
+        for (x in listOf(430f, 478f, 525f, 383f)) { tap(v, x, 82f); check("dovr $x", v) }
         tap(v, 335f, 32f)
         check("muqayise filtrli", v)
         v.screen = 0
@@ -288,10 +289,8 @@ class ScreenTest {
         tap(v, 110f, 120f); check("xerite yaxin", v)
         tap(v, 200f, 200f); check("yol secilib", v)
         for (x in listOf(160f, 210f, 280f, 105f)) { tap(v, x, 76f); check("yol filtri $x", v) }
-        tap(v, 518f, 76f); check("hesabat", v)
-        tap(v, 260f, 120f); check("hesabat ay", v)
-        tap(v, 644f, 76f); check("cedvel", v)
-        tap(v, 770f, 76f); check("yerler", v)
+        tap(v, 581f, 76f); check("cedvel", v)
+        tap(v, 749f, 76f); check("yerler", v)
         tap(v, 200f, 160f); check("yer secilib", v)
         tap(v, 100f, 32f)
         assertEquals(3, v.screen)

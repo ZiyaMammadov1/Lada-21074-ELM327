@@ -26,8 +26,6 @@ class RoutesScreen(private val d: DashView, private val host: TripHost) {
     private var roadFilter = 0
     /** Barmaq xeritenin ustundedirse, surusdurme ve yaxinlasdirma ona gedir. */
     fun mapAt(x: Float, y: Float) = if (shownMap && map.box.contains(x, y)) map else null
-    private var kind = 1
-    private var offset = 0
     private var scroll = 0f; private var maxScroll = 0f
     private class Hit(val r: RectF, val run: () -> Unit)
     private val hits = ArrayList<Hit>()
@@ -56,13 +54,13 @@ class RoutesScreen(private val d: DashView, private val host: TripHost) {
                 fx += e.second + 4f
             }
         }
-        if (tab == 2) {
+        if (tab == 1) {
             chip(c, 84f, 62f, 240f, dir?.let { "${it.name}  (${it.trips.size} gediş)" + if (dirs.size > 1) "  ▸" else "" } ?: "İstiqamət yoxdur", false) {
                 if (dirs.isNotEmpty()) { dirAt = (dirAt + 1) % dirs.size; scroll = 0f; pick = 0 }
             }
         }
-        for ((i, s) in listOf("Yollar", "Hesabat", "Cədvəl", "Yerlər").withIndex())
-            chip(c, 332f + i * 126f, 62f, 120f, s, tab == i) { tab = i; scroll = 0f }
+        for ((i, s) in listOf("Yollar", "Cədvəl", "Yerlər").withIndex())
+            chip(c, 332f + i * 168f, 62f, 164f, s, tab == i) { tab = i; scroll = 0f }
         d.card(c, 84f, 98f, 832f, 378f)
         if (book.trips.isEmpty()) {
             d.text(c, "Marşrut üçün GPS-li gediş hələ yoxdur", 458f, 230f, 14f, Pal.dim, d.med, Paint.Align.CENTER)
@@ -71,8 +69,7 @@ class RoutesScreen(private val d: DashView, private val host: TripHost) {
         }
         when (tab) {
             0 -> roads(c)
-            1 -> report(c)
-            2 -> timetable(c, dir)
+            1 -> timetable(c, dir)
             else -> places(c)
         }
     }
@@ -106,16 +103,18 @@ class RoutesScreen(private val d: DashView, private val host: TripHost) {
             return
         }
         if (pick >= rowsData.size) pick = 0
-        rows(c, rowsData.size, 104f, 372f, 66f) { i, y ->
+        rows(c, rowsData.size, 104f, 372f, 80f) { i, y ->
             val x = rowsData[i]; val v = x.v
             val col = colors[i % colors.size]
-            d.rr(c, 92f, y + 2f, 372f, y + 63f, 9f, if (pick == i) withAlpha(col, 0.18f) else gray)
-            d.rr(c, 100f, y + 10f, 106f, y + 55f, 3f, col)
+            d.rr(c, 92f, y + 2f, 372f, y + 77f, 9f, if (pick == i) withAlpha(col, 0.18f) else gray)
+            d.rr(c, 100f, y + 10f, 106f, y + 69f, 3f, col)
             d.text(c, d.fit(v.name, 13f, 190f, d.bold), 114f, y + 21f, 13f, Pal.ink, d.bold)
             d.text(c, d.fit(x.dir.name, 11f, 250f), 114f, y + 38f, 11f, d.soft)
             d.text(c, d.fit("${min(v.dur)} · dayanma ${min(v.idle)} · ${v.trips.size} gediş · ${String.format(Locale.US, "%.1f km", v.km)}", 10.5f, 252f),
                 114f, y + 55f, 10.5f, if (x.best) Pal.green else Pal.muted)
-            hit(92f, y, 372f, y + 66f) { pick = i }
+            val fuel = v.liters?.let { "${lit(it, v.approx)} · ${String.format(Locale.US, "%.1f", it / v.km * 100)} L/100 km" } ?: "benzin məlumatı yoxdur"
+            d.text(c, d.fit(fuel, 10.5f, 252f), 114f, y + 70f, 10.5f, d.soft)
+            hit(92f, y, 372f, y + 80f) { pick = i }
             d.rr(c, 314f, y + 7f, 366f, y + 29f, 7f, withAlpha(Pal.green, 0.18f))
             d.text(c, "Ad ver", 340f, y + 22f, 10.5f, Pal.green, d.bold, Paint.Align.CENTER)
             hit(308f, y, 372f, y + 32f) { pick = i; host.rename(listOf(Triple("Yolun adı", v.key, if (v.named) v.name else ""))) }
@@ -158,34 +157,6 @@ class RoutesScreen(private val d: DashView, private val host: TripHost) {
         map.fit(RectF(380f, 106f, 824f, 370f), area, "yer|$focus|${list.size}")
         map.draw(c, emptyList(), list.map { Triple(it.at, Color.rgb(30, 90, 230), 6f) }, list.mapIndexed { i, p -> p.at to "${letter(i)} · ${p.name}" })
         map.buttons(c) { l, t, r, b, run -> hit(l, t, r, b, run) }
-    }
-
-    private fun report(c: Canvas) {
-        val (from, to) = period(kind, offset, System.currentTimeMillis())
-        for ((i, s) in listOf("Gün", "Həftə", "Ay").withIndex()) chip(c, 94f + i * 66f, 106f, 62f, s, kind == i) { kind = i; offset = 0; scroll = 0f }
-        chip(c, 310f, 106f, 36f, "‹", false) { offset--; scroll = 0f }
-        val day = SimpleDateFormat("dd.MM.yyyy", Locale.US)
-        val title = if (kind == 0) day.format(Date(from)) else "${day.format(Date(from))} – ${day.format(Date(to - 1))}"
-        d.text(c, title, 450f, 125f, 12.5f, Pal.ink, d.bold, Paint.Align.CENTER)
-        chip(c, 554f, 106f, 36f, "›", false) { if (offset < 0) offset++; scroll = 0f }
-        val list = book.trips.filter { it.start >= from && it.start < to }
-        d.text(c, "${list.size} gediş · ${min(list.sumOf { it.dur })} · ${lit(list.sumOf { it.liters }, list.any { it.approx })}",
-            818f, 125f, 11.5f, Pal.muted, d.reg, Paint.Align.RIGHT)
-        val xs = floatArrayOf(100f, 226f, 560f, 640f, 740f)
-        for ((i, s) in listOf("Gün və çıxış", "Haradan → haraya · yol", "Vaxt", "Dayanma", "Benzin").withIndex()) d.text(c, s, xs[i], 154f, 11f, Pal.muted)
-        if (list.isEmpty()) { d.text(c, "Bu dövrdə gediş yoxdur", 458f, 260f, 13f, Pal.dim, d.med, Paint.Align.CENTER); return }
-        val when_ = SimpleDateFormat("dd.MM  HH:mm", Locale.US)
-        rows(c, list.size, 162f, 372f, 42f) { i, y ->
-            val t = list[i]
-            d.rr(c, 92f, y + 2f, 824f, y + 40f, 8f, gray)
-            d.text(c, "${DAYS[weekday(t.start)]} ${when_.format(Date(t.start))}", xs[0], y + 25f, 12f, Pal.ink, d.bold)
-            val (way, road) = book.parts(t)
-            d.text(c, d.fit(way, 12.5f, 322f, d.bold), xs[1], y + 18f, 12.5f, Pal.ink, d.bold)
-            d.text(c, d.fit(road, 10.5f, 322f), xs[1], y + 33f, 10.5f, Pal.muted)
-            d.text(c, min(t.dur), xs[2], y + 25f, 12f, Pal.ink, d.bold)
-            d.text(c, min(t.idle), xs[3], y + 25f, 12f, d.soft)
-            d.text(c, if (t.taxi) "Taksi" else if (t.liters > 0.005) lit(t.liters, t.approx) else "--", xs[4], y + 25f, 12f, Pal.ink, d.bold)
-        }
     }
 
     private fun timetable(c: Canvas, dir: Direction?) {
