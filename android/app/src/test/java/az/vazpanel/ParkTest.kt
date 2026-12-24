@@ -33,6 +33,13 @@ class ParkTest {
         assertNull(Park.latest(emptyList(), old))
     }
 
+    @Test fun unmeasuredRoadIsEstimatedInTripFuel() {
+        val t = Trip("x").apply { km = 5.3; gapKm = 26.1; liters = 0.79 }
+        assertTrue(t.estimated)
+        assertEquals(4.68, t.totalLiters, 0.02)
+        assertEquals(0.79, Trip("y").apply { km = 5.3; liters = 0.79 }.totalLiters, 0.001)
+    }
+
     @Test fun manualAndDeletedRecordsSurviveOldTrips() {
         val real = trip()                                   // 1_000_000-de bitib
         val manual = Park(1.0, 2.0, 2_000_000, false, manual = true)

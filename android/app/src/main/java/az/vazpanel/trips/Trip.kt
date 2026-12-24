@@ -58,6 +58,10 @@ class Trip(val id: String) {
     val totalKm get() = km + gapKm
     /** Orta serfiyyat yalniz OBD melumati olan yola gore hesablanir. */
     val avg: Double? get() = if (liters > 0.005 && km > 0.3) liters / km * 100 else null
+    /** Butun gedisin benzini: adapterin olcmediyi yol eyni serfiyyatla texmin edilir. */
+    val totalLiters: Double get() = avg?.let { it * totalKm / 100 } ?: liters
+    /** true = benzinin bir hissesi texmindir. */
+    val estimated get() = avg != null && gapKm > 0.05
 
     fun toJson(): String {
         val nums = JSONObject()

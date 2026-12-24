@@ -135,9 +135,13 @@ class TripsView(d: DashView, private val host: TripsHost, private val filter: Tr
         d.text(c, d.fit(state + (if (t.demo) " · demo" else "") + gps, 11f, 240f, d.bold), 108f, 78f, 11f, if (link) Pal.green else Pal.amber, d.bold)
         val time = clock((if (t.paused) t.pauseAt else now.toDouble()) - t.start - t.pausedMs)
         // esas reqem: bu gedisde yandirilan benzin
-        val burned = if (t.taxi || t.dataMs == 0.0) "--" else "${n2(t.liters)} L"
+        // esas reqem butun yolun benzini: olculmeyen hisse texminle ("≈")
+        val kmNow = r.kmNow(now)
+        val total = t.avg?.let { it * max(kmNow, t.km) / 100 } ?: t.liters
+        val part = t.avg != null && kmNow - t.km > 0.05
+        val burned = if (t.taxi || t.dataMs == 0.0) "--" else "${if (part) "≈" else ""}${n2(total)} L"
         d.text(c, burned, 94f, 108f, 26f, Pal.ink, d.bold)
-        d.text(c, "yanan benzin", 96f, 122f, 10f, Pal.muted)
+        d.text(c, if (part) "yanan benzin · ${n1(t.km)} km ölçülüb" else "yanan benzin", 96f, 122f, 10f, Pal.muted)
         d.text(c, "${n1(r.kmNow(now))} km", 344f, 100f, 14f, Pal.ink, d.bold, Paint.Align.RIGHT)
         d.text(c, time, 344f, 118f, 12f, d.soft, d.reg, Paint.Align.RIGHT)
         actions(c, 92f, 348f, 128f, listOf(
@@ -153,7 +157,7 @@ class TripsView(d: DashView, private val host: TripsHost, private val filter: Tr
     }
 
     /** OBD melumati olmayan trip ucun "0.00 L" yazilmir. */
-    private fun fuel(t: Trip) = if (t.taxi || t.liters < 0.005) "--" else "${n2(t.liters)} L"
+    private fun fuel(t: Trip) = if (t.taxi || t.liters < 0.005) "--" else "${if (t.estimated) "≈" else ""}${n2(t.totalLiters)} L"
 
     private fun drawList(c: Canvas) {
         d.card(c, 84f, 62f, 356f, 378f)
@@ -161,12 +165,13 @@ class TripsView(d: DashView, private val host: TripsHost, private val filter: Tr
         val rows = filter.apply(list)
         // cemler: serfiyyat OBD melumati olan gedislerden hesablanir
         val fueled = rows.filter { it.avg != null }
-        val litres = fueled.sumOf { it.liters }
-        val obdKm = fueled.sumOf { it.km }
+        val litres = fueled.sumOf { it.totalLiters }
+        val obdKm = fueled.sumOf { it.totalKm }
+        val approx = if (fueled.any { it.estimated }) "≈" else ""
         val n = filter.count
         chip(c, 296f, y + 4f, if (n > 0) "Filtr·$n" else "Filtr", n > 0) { filterOpen = true; parking = false }
         d.text(c, d.fit("${rows.size} trip · ${n1(rows.sumOf { it.totalKm })} km", 11.5f, 190f, d.bold), 94f, y + 13f, 11.5f, Pal.ink, d.bold)
-        d.text(c, d.fit(if (obdKm > 0) "${n1(litres)} L · ${n1(litres / obdKm * 100)} L/100 km" else "benzin məlumatı yoxdur", 10.5f, 196f), 94f, y + 28f, 10.5f, Pal.muted)
+        d.text(c, d.fit(if (obdKm > 0) "$approx${n1(litres)} L · ${n1(litres / obdKm * 100)} L/100 km" else "benzin məlumatı yoxdur", 10.5f, 196f), 94f, y + 28f, 10.5f, Pal.muted)
         y += 36f
         var x = 92f
         for ((i, s) in filter.periods.withIndex()) x = chip(c, x, y, s, filter.period == i) { filter.choose(i); scroll = 0f }
@@ -286,7 +291,7 @@ class TripsView(d: DashView, private val host: TripsHost, private val filter: Tr
                 "Orta sürət" to (if (t.durMs > 60_000) "${(t.totalKm / (t.durMs / 3.6e6)).toInt()} km/s" else "--"),
                 "Probka" to durLabel(flowMs(detailSegs, Flow.JAM).toDouble()),
             ) else listOf(
-                "Benzin" to (t.avg?.let { "${fuel(t)} · ${n1(it)} L/100" } ?: fuel(t)),
+                (if (t.estimated) "Benzin · ${n1(t.km)} km ölçülüb" else "Benzin") to (t.avg?.let { "${fuel(t)} · ${n1(it)} L/100" } ?: fuel(t)),
                 "Xal ›" to (if (t.score > 0) "${n1(t.score)}/10" else "--"),
             )
             var tx = dl + 12f
@@ -333,7 +338,7 @@ class TripsView(d: DashView, private val host: TripsHost, private val filter: Tr
         val v = if (s != null && abs(s.t - cursor) <= 6000) s.v else emptyMap()
         fun g(k: String, dp: Int, u: String): String? = v[k]?.let { String.format(Locale.US, "%.${dp}f", it) + u }
         val noLink = gaps.any { cursor >= it.first && cursor <= it.second }
-        val parts = listOfNotNull(g("spd", 0, " km/s") ?: g("gs", 0, " km/s"), g("rpm", 0, " dövr"), g("tmp", 0, "°C"), g("l", 2, " L yanıb"),
+        val parts = listOfNotNull(g("spd", 0, " km/s") ?: g("gs", 0, " km/s"), g("rpm", 0, " dövr"), g("tmp", 0, "°C"), g("l", 2, " L ölçülüb"),
             if (noLink) "adapter bağlantısı yox idi" else null)
         val w = d.text(c, hms.format(Date(cursor)), cx0, 357f, 13f, Pal.ink, d.bold)
         d.text(c, d.fit(if (parts.isEmpty()) "məlumat yoxdur" else parts.joinToString(" · "), 12f, cx1 - cx0 - w - 12f), cx0 + w + 12f, 357f, 12f, if (noLink) Pal.red else d.soft)
