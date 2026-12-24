@@ -93,7 +93,7 @@ class TripScreen(private val d: DashView, private val host: TripHost) {
     private val hms = SimpleDateFormat("HH:mm:ss", Locale.US)
     private val gray = Color.rgb(28, 32, 38)
 
-    private val cx0 = 96f; private val cx1 = 548f; private val cy0 = 142f; private val cy1 = 262f   // qrafik sahesi
+    private val cx0 = 96f; private val cx1 = 548f; private val cy0 = 156f; private val cy1 = 262f   // qrafik sahesi
     private val smallMap = RectF(578f, 158f, 824f, 356f)
 
     private fun n1(x: Double) = String.format(Locale.US, "%.1f", x)
@@ -535,14 +535,23 @@ class TripScreen(private val d: DashView, private val host: TripHost) {
     }
 
     private fun drawChart(c: Canvas, l: TripLog) {
-        var lx = cx0
+        // iki izah setri: yuxaridaki xetler ve qrafikin altindaki yol zolagi
+        var lx = cx0 + 40f
+        d.text(c, "Xətlər:", cx0, 134.5f, 10f, Pal.ink, d.bold)
         for ((s, col) in listOf("Sürət" to Pal.blue, "Dövr" to Pal.purple, "Temperatur" to Pal.green, "Bağlantı yoxdur" to Pal.red)) {
-            p.style = Paint.Style.FILL; p.color = col; c.drawCircle(lx + 3f, 131f, 3f, p)
-            lx += 10f + d.text(c, s, lx + 10f, 134.5f, 10f, Pal.muted) + 14f
+            p.style = Paint.Style.FILL; p.color = col; c.drawRect(lx, 130f, lx + 10f, 132.5f, p)
+            lx += 14f + d.text(c, s, lx + 14f, 134.5f, 10f, Pal.muted) + 12f
+        }
+        lx = cx0 + 40f
+        d.text(c, "Yol:", cx0, 149.5f, 10f, Pal.ink, d.bold)
+        for (k in Flow.values()) {
+            val s = k.title + when (k) { Flow.SLOW -> " (10–25)"; Flow.JAM -> " (<10 km/s)"; else -> "" }
+            p.style = Paint.Style.FILL; p.color = flowCol(k); c.drawRect(lx, 143f, lx + 10f, 149f, p)
+            lx += 14f + d.text(c, s, lx + 14f, 149.5f, 10f, Pal.muted) + 12f
         }
         p.style = Paint.Style.FILL; p.color = withAlpha(Pal.red, 0.16f)
         for ((a, b) in gaps) c.drawRect(xOf(a), cy0, max(xOf(a) + 1.5f, xOf(b)), cy1, p)
-        for (s in detailSegs) { p.color = flowCol(s.kind); c.drawRect(xOf(s.from), cy1 + 7f, xOf(s.to), cy1 + 11f, p) }
+        for (s in detailSegs) { p.color = flowCol(s.kind); c.drawRect(xOf(s.from), cy1 + 6f, xOf(s.to), cy1 + 13f, p) }
         p.color = Pal.line
         for (i in 0..3) { val y = cy0 + (cy1 - cy0) * i / 3f; c.drawRect(cx0, y, cx1, y + 0.8f, p) }
         line(c, pRpm, withAlpha(Pal.purple, 0.7f), 1.2f); line(c, pTmp, Pal.green, 1.4f); line(c, pSpd, Pal.blue, 1.8f)
