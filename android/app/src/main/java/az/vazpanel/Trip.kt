@@ -217,6 +217,8 @@ class TripRecorder(private val sink: Sink) {
 
     private var gpsAt = 0L
     private var lastOk = false
+    /** OBD olmayanda GPS ile gedilen butun mesafe (sifirlanmir): servis saygaci ucun. */
+    var blindKm = 0.0; private set
 
     val paused get() = trip?.paused == true
 
@@ -427,13 +429,29 @@ class TripRecorder(private val sink: Sink) {
             if (gpsAt > 0 && dt in 1..GAP && f.spd < 1f) t.idleMs += dt
             gpsAt = now
             t.maxSpd = max(t.maxSpd, f.spd * 3.6)
-        } else if (!linked) t.maxSpd = max(t.maxSpd, f.spd * 3.6)
+        } else if (!linked) {
+            // adaptersiz: suret, dayanma ve trassa vaxti GPS-den
+            val dt = now - gpsAt
+            if (gpsAt > 0 && dt in 1..GAP) {
+                if (f.spd < 1f) t.idleMs += dt
+                if (f.spd * 3.6 > 110) t.fastMs += dt
+            }
+            gpsAt = now
+            t.maxSpd = max(t.maxSpd, f.spd * 3.6)
+        }
         val p = fix
         if (p != null) {
             val d = distKm(p.lat, p.lon, f.lat, f.lon)
             val sec = max(0.2, (f.t - p.t) / 1000.0)
             if (d * 1000 / sec > 70) return                                   // GPS sicrayisi
-            if (f.spd < 0.7f && d * 1000 < max(f.acc, 8f)) return             // dayananda "uzme"
+            if (f.spd < 0.7f && d * 1000 < max(f.acc, 8f)) {
+                // dayananda "uzme": yer deyismir, amma vaxt yazisi davam edir
+                fix = Fix(f.t, p.lat, p.lon, f.spd, p.brg, f.acc)
+                if (!t.taxi && t.dataMs == 0.0) t.lastT = now.toDouble()
+                gpsSample(t, now)
+                return
+            }
+            if (!t.taxi && stale(now)) blindKm += d
             t.gpsKm += d
             if (t.taxi) t.gapKm += d else pending += d
             if (d > 0.003) brg = f.brg?.toDouble() ?: bearing(p.lat, p.lon, f.lat, f.lon)
@@ -442,8 +460,13 @@ class TripRecorder(private val sink: Sink) {
         if (t.lat0 == 0.0) { t.lat0 = f.lat; t.lon0 = f.lon }
         t.lat1 = f.lat; t.lon1 = f.lon
         fix = f
-        if ((!linked || t.taxi) && now - sampleAt >= 2000) writeSample(now)
-        if ((!linked || t.taxi) && now - saveAt >= 10_000) { sink.summary(t); saveAt = now }
+        gpsSample(t, now)
+    }
+
+    private fun gpsSample(t: Trip, now: Long) {
+        if (linked && !t.taxi) return
+        if (now - sampleAt >= 2000) writeSample(now)
+        if (now - saveAt >= 10_000) { sink.summary(t); saveAt = now }
     }
 
     fun finish(now: Long): Trip? {

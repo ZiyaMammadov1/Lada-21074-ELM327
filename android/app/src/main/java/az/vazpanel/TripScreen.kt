@@ -76,26 +76,12 @@ class TripScreen(private val d: DashView, private val host: TripHost) {
     private var evScroll = 0f; private var evMax = 0f
     private var t0 = 0L; private var t1 = 1L
     private val pSpd = Path(); private val pTmp = Path(); private val pRpm = Path()
-    private val route = Path()
     private var pts: List<Sample> = emptyList()
     private val hasRoute get() = pts.size >= 2
     private var gaps: List<Pair<Long, Long>> = emptyList()
-    // xerite: z seviyyesi, bir dunya pikselinin olcusu ve sol ust kose
-    private var mz = 15; private var mk = 0.6; private var mx0 = 0.0; private var my0 = 0.0
-    private val mapBox = RectF()
-    private val tileR = RectF()
-    private val bmpPaint = Paint(Paint.FILTER_BITMAP_FLAG)
-
-    // toxunma
-    private class Hit(val r: RectF, val run: () -> Unit)
-    private val hits = ArrayList<Hit>()
-    private var downX = 0f; private var downY = 0f; private var lastY = 0f; private var moved = false
-
-    private val p = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val hms = SimpleDateFormat("HH:mm:ss", Locale.US)
-    private val gray = Color.rgb(28, 32, 38)
-
-    private val cx0 = 96f; private val cx1 = 548f; private val cy0 = 142f; private val cy1 = 262f   // qrafik sahesi
+    private val pane = MapPane(d) { z, x, y -> host.tile(z, x, y) }
+    private var shownMap = false
+    private var path: List<Pt> = emptyList()
     private val smallMap = RectF(578f, 158f, 824f, 356f)
 
     private fun n1(x: Double) = String.format(Locale.US, "%.1f", x)
@@ -110,6 +96,9 @@ class TripScreen(private val d: DashView, private val host: TripHost) {
     }
 
     fun close() { detail = null; log = null }
+
+    /** Barmaq xeritenin ustundedirse, surusdurme ve yaxinlasdirma ona gedir. */
+    fun mapAt(x: Float, y: Float) = if (shownMap && detail != null && pane.box.contains(x, y)) pane else null
 
     /** Geri duymesi: true = ozu hell etdi. */
     fun back(): Boolean {
@@ -130,6 +119,7 @@ class TripScreen(private val d: DashView, private val host: TripHost) {
     }
 
     fun draw(c: Canvas) {
+        shownMap = false
         hits.clear()
         if (detail != null) drawDetail(c, detail!!)
         else {
@@ -394,60 +384,25 @@ class TripScreen(private val d: DashView, private val host: TripHost) {
         gaps = g
 
         pts = l.samples.filter { it.v["lat"] != null && it.v["lon"] != null }
-        route.reset(); mapBox.setEmpty()
+        path = pts.map { Pt(it.v["lat"]!!, it.v["lon"]!!) }
+        pane.reset()
+        // OBD hec olmayan trip-de butun qrafik "baglanti yoxdur" kimi boyanmir
+        if (t.dataMs == 0.0) gaps = emptyList()
         detailSegs = jamSegments(t, l)
         segs[t.id] = detailSegs
     }
 
-    /** Marsrut verilen sahiye sigan en boyuk yaxinlasdirma secilir. */
-    private fun layoutMap(box: RectF) {
-        if (mapBox == box && route.isEmpty.not()) return
-        mapBox.set(box)
-        val la0 = pts.minOf { it.v["lat"]!! }; val la1 = pts.maxOf { it.v["lat"]!! }
-        val lo0 = pts.minOf { it.v["lon"]!! }; val lo1 = pts.maxOf { it.v["lon"]!! }
-        mk = 0.62
-        mz = (17 downTo 3).firstOrNull {
-            (mercX(lo1, it) - mercX(lo0, it)) * mk <= box.width() - 24 && (mercY(la0, it) - mercY(la1, it)) * mk <= box.height() - 24
-        } ?: 3
-        mx0 = (mercX(lo0, mz) + mercX(lo1, mz)) / 2 - box.centerX() / mk
-        my0 = (mercY(la0, mz) + mercY(la1, mz)) / 2 - box.centerY() / mk
-        route.reset()
-        for ((i, s) in pts.withIndex()) {
-            val (x, y) = map(s)
-            if (i == 0) route.moveTo(x, y) else route.lineTo(x, y)
-        }
-    }
-
-    private fun map(s: Sample): Pair<Float, Float> =
-        ((mercX(s.v["lon"]!!, mz) - mx0) * mk).toFloat() to ((mercY(s.v["lat"]!!, mz) - my0) * mk).toFloat()
-
     private fun drawMap(c: Canvas, box: RectF) {
-        layoutMap(box)
-        c.save(); c.clipRect(box)
-        p.style = Paint.Style.FILL; p.color = gray; c.drawRect(box, p)
-        val n = 1 shl mz
-        val x0 = ((box.left / mk + mx0) / 256).toInt(); val x1 = ((box.right / mk + mx0) / 256).toInt()
-        val y0 = ((box.top / mk + my0) / 256).toInt(); val y1 = ((box.bottom / mk + my0) / 256).toInt()
-        var any = false
-        for (tx in x0..x1) for (ty in y0..y1) {
-            if (ty < 0 || ty >= n) continue
-            val bmp = host.tile(mz, ((tx % n) + n) % n, ty) ?: continue
-            any = true
-            val l = ((tx * 256 - mx0) * mk).toFloat(); val t = ((ty * 256 - my0) * mk).toFloat()
-            tileR.set(l, t, l + (256 * mk).toFloat() + 0.5f, t + (256 * mk).toFloat() + 0.5f)
-            c.drawBitmap(bmp, null, tileR, bmpPaint)
+        shownMap = true
+        pane.fit(box, path, detail?.id ?: "")
+        val dots = ArrayList<Triple<Pt, Int, Float>>()
+        dots += Triple(path.first(), Color.rgb(22, 140, 70), 5.5f)
+        dots += Triple(path.last(), Color.rgb(200, 30, 30), 5.5f)
+        pts.minByOrNull { abs(it.t - cursor) }?.let {
+            val at = Pt(it.v["lat"]!!, it.v["lon"]!!)
+            dots += Triple(at, Color.BLACK, 4.5f); dots += Triple(at, Color.WHITE, 3f)
         }
-        line(c, route, if (any) Color.rgb(20, 40, 120) else Color.TRANSPARENT, 4.6f)
-        line(c, route, Pal.blue, 2.4f)
-        fun dot(s: Sample, col: Int, r: Float) { val (x, y) = map(s); p.style = Paint.Style.FILL; p.color = col; c.drawCircle(x, y, r, p) }
-        dot(pts.first(), Pal.green, 5f); dot(pts.last(), Pal.red, 5f)
-        pts.minByOrNull { abs(it.t - cursor) }?.let { dot(it, Color.BLACK, 4.5f); dot(it, Color.WHITE, 3f) }
-        // OSM sertine gore menbe gosterilir
-        val credit = if (any) "© OpenStreetMap" else "Xəritə üçün internet lazımdır"
-        val w = d.textW(credit, 9f, d.reg) + 8f
-        p.style = Paint.Style.FILL; p.color = Color.argb(200, 255, 255, 255); c.drawRect(box.right - w, box.bottom - 13f, box.right, box.bottom, p)
-        d.text(c, credit, box.right - 4f, box.bottom - 3.5f, 9f, Color.BLACK, d.reg, Paint.Align.RIGHT)
-        c.restore()
+        pane.draw(c, listOf(MapLine(path, Color.rgb(30, 90, 230), 3f)), dots)
     }
 
     private fun line(c: Canvas, path: Path, col: Int, w: Float) {
@@ -469,31 +424,39 @@ class TripScreen(private val d: DashView, private val host: TripHost) {
         if (bigMap && hasRoute) {
             val box = RectF(84f, 62f, 832f, 378f)
             drawMap(c, box)
+            pane.buttons(c) { l, t, r, b, run -> hit(l, t, r, b, run) }
             d.rr(c, 706f, 70f, 824f, 98f, 9f, Color.argb(225, 14, 17, 22))
             d.text(c, "✕ Kiçilt", 765f, 88.5f, 13f, Pal.ink, d.bold, Paint.Align.CENTER)
-            hit(84f, 62f, 832f, 378f) { bigMap = false }
+            hit(700f, 62f, 832f, 104f) { bigMap = false }
             return
         }
-        val tiles = listOf(
+        var tiles = listOf(
             "Məsafə" to "${n1(t.totalKm)} km", "Müddət" to durLabel(t.durMs), "Yanacaq" to fuel(t),
             "Orta sərfiyyat" to (t.avg?.let { "${n1(it)} L/100" } ?: "--"), "Maks sürət" to "${t.maxSpd.toInt()} km/s",
             "Sürüş xalı" to (if (t.score > 0) "${n1(t.score)} / 10" else "--"),
         )
+        // adaptersiz trip: yanacaq ve xal evezine GPS-den cixan gostericiler
+        val gpsOnly = t.dataMs == 0.0
+        if (gpsOnly) tiles = tiles.take(2) + listOf(
+            "Orta sürət" to (if (t.durMs > 60_000) "${(t.totalKm / (t.durMs / 3.6e6)).toInt()} km/s" else "--"),
+            "Maks sürət" to "${t.maxSpd.toInt()} km/s",
+            "Probka" to durLabel(flowMs(detailSegs, Flow.JAM).toDouble()),
+            "Yavaş" to durLabel(flowMs(detailSegs, Flow.SLOW).toDouble()))
         for ((i, e) in tiles.withIndex()) {
             val x = 84f + i * 125.6f
             d.card(c, x, 62f, x + 120f, 110f)
             d.text(c, e.first, x + 11f, 80f, 10.5f, Pal.muted)
-            d.text(c, d.fit(e.second, 14.5f, 102f, d.bold), x + 11f, 99f, 14.5f, if (i == 5) scoreCol(t.score) else Pal.ink, d.bold)
+            d.text(c, d.fit(e.second, 14.5f, 102f, d.bold), x + 11f, 99f, 14.5f, if (i == 5 && !gpsOnly) scoreCol(t.score) else Pal.ink, d.bold)
         }
         d.card(c, 84f, 118f, 562f, 378f)
         d.card(c, 570f, 118f, 832f, 378f)
         val l = log
         if (l == null) { d.text(c, "Yüklənir…", 323f, 240f, 13f, Pal.dim, d.med, Paint.Align.CENTER); return }
         drawChart(c, l)
-        val names = listOf("Hadisələr", "Marşrut", "Xal", "Probka")
+        val names = listOf("Marşrut", "Hadisələr", "Xal", "Probka")
         var x = 578f
         for ((i, s) in names.withIndex()) x = chip(c, x, 128f, s, tab == i) { tab = i }
-        when (tab) { 0 -> drawEvents(c, l); 1 -> drawRoute(c, t); 2 -> drawScore(c); else -> drawJams(c) }
+        when (tab) { 0 -> drawRoute(c, t); 1 -> drawEvents(c, l); 2 -> drawScore(c); else -> drawJams(c) }
     }
 
     private fun drawChart(c: Canvas, l: TripLog) {
@@ -517,7 +480,7 @@ class TripScreen(private val d: DashView, private val host: TripHost) {
         val s = near(l)
         val v = if (s != null && abs(s.t - cursor) <= 6000) s.v else emptyMap()
         val noLink = gaps.any { cursor >= it.first && cursor <= it.second }
-        d.text(c, if (noLink) "Bu anda adapterlə bağlantı yox idi" else "Vaxtı seçmək üçün barmağınızı qrafikdə sürüşdürün",
+        d.text(c, if (noLink) "Bu anda adapterlə bağlantı yox idi" else if (log?.samples?.any { "spd" in it.v } != true) "Adaptersiz trip: sürət və yer GPS-dəndir" else "Vaxtı seçmək üçün barmağınızı qrafikdə sürüşdürün",
             168f, 286f, 10.5f, if (noLink) Pal.red else Pal.dim)
         fun g(k: String, dp: Int, u: String): String = v[k]?.let { String.format(Locale.US, "%.${dp}f", it) + u } ?: "--"
         val cells = listOf(
@@ -563,7 +526,8 @@ class TripScreen(private val d: DashView, private val host: TripHost) {
         }
         drawMap(c, smallMap)
         hit(smallMap.left, smallMap.top, smallMap.right, smallMap.bottom) { bigMap = true }
-        d.text(c, d.fit("GPS yolu ${n1(t.gpsKm)} km · böyütmək üçün toxunun", 10.5f, 246f), 580f, 370f, 10.5f, Pal.muted)
+        pane.buttons(c) { l, t2, r, b, run -> hit(l, t2, r, b, run) }
+        d.text(c, d.fit("GPS yolu ${n1(t.gpsKm)} km · böyütmək: toxunun", 10.5f, 246f), 580f, 370f, 10.5f, Pal.muted)
     }
 
     private fun drawJams(c: Canvas) {
@@ -613,7 +577,7 @@ class TripScreen(private val d: DashView, private val host: TripHost) {
                 else if (moved) {
                     val dy = lastY - y
                     if (detail == null && (compare || downX > 354f)) scroll = (scroll + dy).coerceIn(0f, maxScroll)
-                    else if (detail != null && downX > 570f && tab == 0) evScroll = (evScroll + dy).coerceIn(0f, evMax)
+                    else if (detail != null && downX > 570f && tab == 1) evScroll = (evScroll + dy).coerceIn(0f, evMax)
                     else if (detail != null && downX > 570f && tab == 3) jamScroll = (jamScroll + dy).coerceIn(0f, jamMax)
                 }
                 lastY = y

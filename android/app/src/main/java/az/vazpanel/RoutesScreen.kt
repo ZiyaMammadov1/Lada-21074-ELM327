@@ -16,6 +16,10 @@ class RoutesScreen(private val d: DashView, private val host: TripHost) {
     var book = RouteBook()
     private var dirAt = 0
     private var tab = 0
+    private val map = MapPane(d) { z, x, y -> host.tile(z, x, y) }
+    private var shownMap = false
+    /** Barmaq xeritenin ustundedirse, surusdurme ve yaxinlasdirma ona gedir. */
+    fun mapAt(x: Float, y: Float) = if (shownMap && map.box.contains(x, y)) map else null
     private var kind = 1
     private var offset = 0
     private var scroll = 0f; private var maxScroll = 0f
@@ -36,18 +40,19 @@ class RoutesScreen(private val d: DashView, private val host: TripHost) {
 
     fun draw(c: Canvas) {
         hits.clear()
+        shownMap = false
         val dirs = book.directions
         val dir = dirs.getOrNull(if (dirs.isEmpty()) 0 else dirAt % dirs.size)
-        if (tab != 1) {
-            chip(c, 84f, 62f, 330f, dir?.let { "${it.name}  (${it.trips.size} gediş)" + if (dirs.size > 1) "  ▸" else "" } ?: "İstiqamət yoxdur", false) {
+        if (tab != 2) {
+            chip(c, 84f, 62f, 260f, dir?.let { "${it.name}  (${it.trips.size} gediş)" + if (dirs.size > 1) "  ▸" else "" } ?: "İstiqamət yoxdur", false) {
                 if (dirs.isNotEmpty()) { dirAt = (dirAt + 1) % dirs.size; scroll = 0f }
             }
-            if (dir != null) chip(c, 420f, 62f, 130f, "Yerləri adlandır", false) {
+            if (dir != null) chip(c, 350f, 62f, 116f, "Yerləri adlandır", false) {
                 host.rename(listOf(Triple("Başlanğıc yeri", dir.from.key, dir.from.name), Triple("Son yer", dir.to.key, dir.to.name)))
             }
         }
-        for ((i, s) in listOf("Yollar", "Hesabat", "Vaxt cədvəli").withIndex())
-            chip(c, 562f + i * 90f, 62f, 86f, s, tab == i) { tab = i; scroll = 0f }
+        for ((i, s) in listOf("Xəritə", "Yollar", "Hesabat", "Vaxt cədvəli").withIndex())
+            chip(c, 472f + i * 90f, 62f, 86f, s, tab == i) { tab = i; scroll = 0f }
         d.card(c, 84f, 98f, 832f, 378f)
         if (book.trips.isEmpty()) {
             d.text(c, "Marşrut üçün GPS-li gediş hələ yoxdur", 458f, 230f, 14f, Pal.dim, d.med, Paint.Align.CENTER)
@@ -55,8 +60,9 @@ class RoutesScreen(private val d: DashView, private val host: TripHost) {
             return
         }
         when (tab) {
-            0 -> variants(c, dir)
-            1 -> report(c)
+            0 -> mapTab(c, dir)
+            1 -> variants(c, dir)
+            2 -> report(c)
             else -> timetable(c, dir)
         }
     }
@@ -71,6 +77,24 @@ class RoutesScreen(private val d: DashView, private val host: TripHost) {
             if (y >= top - 0.5f && y + h <= bot + 0.5f) row(i, y)
         }
         if (maxScroll > 0) d.text(c, "↕", 826f, 374f, 10f, Pal.dim, d.reg, Paint.Align.RIGHT)
+    }
+
+    private fun mapTab(c: Canvas, dir: Direction?) {
+        val colors = intArrayOf(Pal.blue, Pal.red, Pal.purple, Pal.orange, Pal.green)
+        // istiqamet yoxdursa, butun gedislerin izi gosterilir
+        val groups: List<Pair<String, List<Pt>>> = dir?.variants?.map { "${it.name} · ${min(it.dur)}" to it.trips.last().path }
+            ?: book.trips.takeLast(5).map { dateLabel(it.start) to it.path }
+        val lines = groups.mapIndexed { i, g -> MapLine(g.second, colors[i % colors.size], 3f) }
+        shownMap = true
+        map.fit(RectF(92f, 106f, 824f, 346f), groups.flatMap { it.second }, "${dir?.name}|${book.trips.size}")
+        val ends = dir?.let { listOf(Triple(it.from.at, Color.rgb(22, 140, 70), 6.5f), Triple(it.to.at, Color.BLACK, 6.5f)) } ?: emptyList()
+        map.draw(c, lines, ends)
+        map.buttons(c) { l, t, r, b, run -> hit(l, t, r, b, run) }
+        var x = 100f
+        for ((i, g) in groups.take(4).withIndex()) {
+            d.rr(c, x, 358f, x + 10f, 368f, 3f, colors[i % colors.size])
+            x += 15f + d.text(c, d.fit(g.first, 11f, 160f), x + 15f, 367f, 11f, d.soft) + 16f
+        }
     }
 
     private fun variants(c: Canvas, dir: Direction?) {
@@ -115,7 +139,7 @@ class RoutesScreen(private val d: DashView, private val host: TripHost) {
             d.text(c, d.fit(book.label(t), 12f, 322f), xs[1], y + 20f, 12f, d.soft)
             d.text(c, min(t.dur), xs[2], y + 20f, 12f, Pal.ink, d.bold)
             d.text(c, min(t.idle), xs[3], y + 20f, 12f, d.soft)
-            d.text(c, if (t.taxi) "Taksi" else lit(t.liters, t.approx), xs[4], y + 20f, 12f, Pal.ink, d.bold)
+            d.text(c, if (t.taxi) "Taksi" else if (t.liters > 0.005) lit(t.liters, t.approx) else "--", xs[4], y + 20f, 12f, Pal.ink, d.bold)
         }
     }
 

@@ -54,6 +54,15 @@ class DashView(
     internal var snap = Snap()
         private set
     private var lastSnapAt = 0L
+    private var gpsKmh = 0f; private var gpsKmhAt = 0L
+
+    /** OBD olmayanda suret GPS-den gosterilir. */
+    fun onGps(kmh: Float) {
+        gpsKmh = if (kmh < 2f) 0f else kmh; gpsKmhAt = System.currentTimeMillis()
+        if (!obdSpeed()) { maxSpd = max(maxSpd, gpsKmh); invalidate() }
+    }
+
+    private fun obdSpeed() = snap.ecu == Link.OK && has("0D")
     private val ic = Icons()
 
     // yumsaq deyerler
@@ -549,12 +558,14 @@ class DashView(
         if (iv.level >= 1 && r < 4500f) text(c, fit(iv.title, 12.5f, 160f, bold), h1 - 76f, 323f, 12.5f, levelCol(iv.level), bold)
         else text(c, if (has("0C")) st else "Məlumat yoxdur", h1 - 76f, 323f, 12.5f, rc, bold)
 
-        val sv = spd.v.coerceAtLeast(0f)
+        val byGps = !obdSpeed() && System.currentTimeMillis() - gpsKmhAt < 5000
+        val hasSpd = byGps || has("0D")
+        val sv = if (byGps) gpsKmh else spd.v.coerceAtLeast(0f)
         tile(c, h2 - 76f, 104f, 32f, Pal.blue)
         ic.speedo(c, h2 - 60f, 120f, 22f, Pal.blue, -80f + 160f * (sv / 200f).coerceIn(0f, 1f), fr(pRoad))
         text(c, "Sürət", h2 - 34f, 125f, 13.5f, soft, med)
-        gauge(c, h2, 222f, 66f, sv / 200f, if (has("0D")) Pal.blue else Pal.dim,
-            listOf("0", "40", "80", "120", "160", "200"), 1f, if (has("0D")) f(sv, 0) else "--", "km/s")
+        gauge(c, h2, 222f, 66f, sv / 200f, if (hasSpd) Pal.blue else Pal.dim,
+            listOf("0", "40", "80", "120", "160", "200"), 1f, if (hasSpd) f(sv, 0) else "--", if (byGps) "km/s · GPS" else "km/s")
         bar(c, h2 - 76f, 300f, 152f, sv / 200f, Pal.blue)
         val eb = health.eco.best
         if (eb != null) text(c, "Qənaətli: ${eb.range}", h2 - 76f, 323f, 12.5f, Pal.green, bold)
@@ -1242,11 +1253,46 @@ class DashView(
     private var toTrips = false
     private var toService = false
     private var toRoutes = false
+    private var map: MapPane? = null
+    private var mapX = 0f; private var mapY = 0f
+    private var pinch = 0f; private var pinched = false
+
+    /** Xeritede: bir barmaq surusdurur, iki barmaq yaxinlasdirir. true = hadise istifade olundu. */
+    private fun mapGesture(e: MotionEvent, x: Float, y: Float): Boolean {
+        if (e.actionMasked == MotionEvent.ACTION_DOWN) {
+            map = if (conX > 0.5f && x >= 350f) null else if (screen == 3) trips.mapAt(x, y) else if (screen == 9) routes.mapAt(x, y) else null
+            mapX = x; mapY = y; pinch = 0f; pinched = false
+            return false
+        }
+        val m = map ?: return false
+        if (e.pointerCount >= 2) {
+            val ax = (e.getX(0) + e.getX(1)) / 2; val ay = (e.getY(0) + e.getY(1)) / 2
+            val dist = kotlin.math.hypot(e.getX(0) - e.getX(1), e.getY(0) - e.getY(1))
+            if (pinch > 0f && dist > 0f && e.actionMasked == MotionEvent.ACTION_MOVE) m.zoom(dist / pinch, (ax - ox) / k, (ay - oy) / k)
+            pinch = if (e.actionMasked == MotionEvent.ACTION_POINTER_UP) 0f else dist
+            pinched = true
+            invalidate()
+            return true
+        }
+        if (e.actionMasked == MotionEvent.ACTION_MOVE) {
+            // iki barmaqdan biri qaldirilandan sonra xerite "atilmir"
+            if (!pinched && (pinch < 0f || kotlin.math.abs(x - mapX) + kotlin.math.abs(y - mapY) > 6f)) {
+                m.pan(x - mapX, y - mapY); mapX = x; mapY = y; pinch = -1f
+                invalidate()
+            }
+            return true
+        }
+        // suruslurme ve ya iki barmaqdan sonra toxunma sayilmir
+        val used = pinched || pinch < 0f
+        if (e.actionMasked == MotionEvent.ACTION_UP) { map = null; if (used) performClick() }
+        return used
+    }
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
         val x = (e.x - ox) / k; val y = (e.y - oy) / k
         val onCon = conX > 0.5f && x >= 350f && y >= 58f
         val onBtn = x >= btn.left - 6f && x <= btn.right + 6f && y >= btn.top - 8f && y <= btn.bottom + 8f
+        if (mapGesture(e, x, y)) return true
         if (e.action == MotionEvent.ACTION_DOWN) {
             toTrips = screen == 3 && x >= 74f && !onCon && !onBtn
             toService = screen == 8 && x >= 74f && !onCon && !onBtn

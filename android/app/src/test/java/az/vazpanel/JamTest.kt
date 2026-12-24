@@ -58,3 +58,29 @@ class JamTest {
         assertEquals(128.0, mercY(0.0, 0), 1e-6)
     }
 }
+
+/** OBD hec qosulmayanda GPS kifayet etmelidir. */
+class GpsOnlyTest {
+    private val t0 = 1_700_000_000_000L
+
+    @Test fun speedDistanceAndStopsComeFromGps() {
+        val lines = ArrayList<String>()
+        val r = TripRecorder(object : TripRecorder.Sink {
+            override fun line(id: String, line: String) { lines += line }
+            override fun summary(t: Trip) {}
+        })
+        val t = r.start(t0, Snap())
+        var now = t0
+        var lat = 40.40
+        for (i in 1..60) { now += 1000; lat += 0.0002; r.onFix(Fix(now, lat, 49.8, 22f, 0f, 5f), now) }
+        for (i in 1..120) { now += 1000; r.onFix(Fix(now, lat, 49.8, 0f, null, 5f), now) }
+        assertTrue(r.blindKm > 1.0)
+        r.finish(now)
+        assertEquals(r.blindKm, t.totalKm, 1e-6)
+        assertEquals(80.0, t.maxSpd, 2.0)
+        assertTrue(t.idleMs >= 100_000)
+        val log = parseLog(lines.asSequence())
+        assertTrue(log.samples.count { it.v["gs"] != null } > 60)
+        assertTrue(flowMs(jamSegments(t, log), Flow.JAM) >= 60_000)
+    }
+}

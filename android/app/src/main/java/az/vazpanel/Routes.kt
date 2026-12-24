@@ -21,8 +21,10 @@ fun routeTrip(t: Trip, log: TripLog): RouteTrip? {
     if (d(path.last(), raw.last()) > 0.02) path += raw.last()
     // elaqe olmayan hissenin benzini gedisin orta serfiyyatindan texmin edilir
     val gap = t.gapKm > 0.05 && t.km > 0.5
+    // adaptersiz gedisde dayanma vaxti yoldaki probkadan goturulur
+    val idle = if (t.dataMs == 0.0 && !t.taxi) flowMs(jamSegments(t, log), Flow.JAM).toDouble() else t.idleMs
     return RouteTrip(t.id, t.start.toLong(), t.durMs, t.totalKm, if (gap) t.liters * t.totalKm / t.km else t.liters,
-        t.idleMs, gap, path, t.taxi)
+        idle, gap, path, t.taxi)
 }
 
 private fun covers(a: List<Pt>, b: List<Pt>) = a.count { p -> b.any { d(p, it) <= 0.2 } }.toDouble() / a.size
@@ -34,7 +36,7 @@ class Place(val at: Pt, val name: String, val key: String)
 class Variant(val name: String, val key: String, val trips: List<RouteTrip>) {
     val dur = trips.map { it.dur }.average()
     /** null = bu yolda oz masinla gedis yoxdur. */
-    val liters: Double? = trips.filter { !it.taxi }.let { own -> if (own.isEmpty()) null else own.map { it.liters }.average() }
+    val liters: Double? = trips.filter { !it.taxi && it.liters > 0.005 }.let { own -> if (own.isEmpty()) null else own.map { it.liters }.average() }
     val km = trips.map { it.km }.average()
     val idle = trips.map { it.idle }.average()
     val approx = trips.any { it.approx }

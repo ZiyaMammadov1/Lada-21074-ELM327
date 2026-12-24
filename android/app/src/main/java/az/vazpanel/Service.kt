@@ -158,10 +158,10 @@ class ServiceBook {
 /** Tetbiqin oz km saygaci: OBD sureti + trip-de GPS ile doldurulan bosluqlar. */
 class KmCounter {
     private var at = 0L
-    private var gapId: String? = null
-    private var gap = 0.0
+    private var seen = 0.0
 
-    fun feed(s: Snap, trip: Trip?): Double {
+    /** OBD suretinden. blind: TripRecorder.blindKm (adaptersiz GPS mesafesi). */
+    fun feed(s: Snap, blind: Double): Double {
         var km = 0.0
         val v = if (s.ecu == Link.OK) s.values["0D"] else null
         if (v != null && !s.demo) {
@@ -169,10 +169,12 @@ class KmCounter {
             if (at > 0 && dt in 1..8000) km += v * dt / 3.6e6
             at = s.spdAt
         }
-        if (trip != null && !trip.demo && !trip.taxi) {
-            if (trip.id == gapId && trip.gapKm > gap) km += trip.gapKm - gap
-            gapId = trip.id; gap = trip.gapKm
-        }
-        return km
+        return km + gps(blind)
+    }
+
+    fun gps(blind: Double): Double {
+        val add = maxOf(0.0, blind - seen)
+        seen = blind
+        return add
     }
 }

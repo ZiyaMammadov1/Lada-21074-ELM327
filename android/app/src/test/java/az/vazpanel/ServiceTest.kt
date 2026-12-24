@@ -81,12 +81,11 @@ class ServiceTest {
         val k = KmCounter()
         fun s(at: Long, demo: Boolean = false) = Snap(ecu = Link.OK, demo = demo, spdAt = at, values = mapOf("0D" to 72.0))
         var km = 0.0
-        for (i in 1..51) km += k.feed(s(i * 1000L), null)
+        for (i in 1..51) km += k.feed(s(i * 1000L), 0.0)
         assertEquals(1.0, km, 1e-9)
-        assertEquals(0.0, k.feed(s(52_000, demo = true), null), 1e-9)
-        val t = Trip("a")
-        assertEquals(0.0, k.feed(Snap(), t), 1e-9)
-        t.gapKm = 2.0
-        assertTrue(k.feed(Snap(), t) == 2.0)
+        assertEquals(0.0, k.feed(s(52_000, demo = true), 0.0), 1e-9)
+        assertEquals(2.0, k.feed(Snap(), 2.0), 1e-9)          // adaptersiz GPS mesafesi
+        assertEquals(0.0, k.gps(2.0), 1e-9)                   // bir defe sayilir
+        assertEquals(0.5, k.gps(2.5), 1e-9)
     }
 }

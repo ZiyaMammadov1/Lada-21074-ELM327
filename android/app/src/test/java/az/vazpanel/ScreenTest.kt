@@ -125,7 +125,7 @@ class ScreenTest {
         v.trips.list = listOf(t, Trip("trip_b").apply { name = "Gündüz gedişi, cənub-şərq · 21 dek 13:05"; start = 1.0; end = 5e6; km = 12.0; liters = 1.1; score = 8.4 })
         check("tarixce", v)
         v.trips.open(t)
-        val names = listOf("hadiseler", "marsrut", "xal")
+        val names = listOf("marsrut", "hadiseler", "xal")
         for (i in 0..2) {
             tap(v, listOf(600f, 670f, 733f)[i], 140f)
             check("detal ${names[i]}", v)
@@ -157,13 +157,21 @@ class ScreenTest {
         assertEquals(true, v.trips.compare)
         check("muqayise", v)
         v.trips.open(trip)
-        tap(v, 670f, 140f)
         check("detal xerite", v)
         tap(v, 700f, 260f)
         check("boyuk xerite", v)
+        pinchAndDrag(v)
+        check("xerite surusdurulub", v)
         assertEquals(true, v.trips.back())
         tap(v, 775f, 140f)
         check("detal probka", v)
+    }
+
+    private fun pinchAndDrag(v: DashView) {
+        fun send(a: Int, x: Float, y: Float) = v.onTouchEvent(android.view.MotionEvent.obtain(0, 0, a, x * 2, y * 2, 0))
+        send(android.view.MotionEvent.ACTION_DOWN, 400f, 200f)
+        send(android.view.MotionEvent.ACTION_MOVE, 460f, 240f)
+        send(android.view.MotionEvent.ACTION_UP, 460f, 240f)
     }
 
     private fun tap(v: DashView, x: Float, y: Float) {
@@ -255,7 +263,9 @@ class ScreenTest {
         fun path(bend: Double) = (0..40).map { Pt(40.4 + bend * Math.sin(Math.PI * it / 40), 49.8 + it * 0.0025) }
         v.routes.book = RouteBook((0..30).map { RouteTrip("t$it", now - it * 43_200_000L, (30.0 + it % 9) * 60_000, 8.6, 0.9, 240_000.0, it % 4 == 0, path(if (it % 3 == 0) 0.02 else 0.0)) },
             mapOf("p:40.4,49.8" to "Mənzil yerləşən bina", "p:40.4,49.9" to "İş yeri, Nizami küçəsi"))
-        check("yollar", v)
+        check("xerite", v)
+        tap(v, 110f, 120f); check("xerite yaxin", v)
+        tap(v, 605f, 76f); check("yollar", v)
         tap(v, 695f, 76f); check("hesabat", v)
         tap(v, 260f, 120f); check("hesabat ay", v)
         tap(v, 785f, 76f); check("cedvel", v)

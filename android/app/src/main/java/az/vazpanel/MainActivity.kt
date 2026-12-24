@@ -68,6 +68,7 @@ class MainActivity : Activity(), TripHost {
 
         // yarimciq trip varsa evvelce o berpa olunur, sonra adapter qosulur
         openStore { reconnect() }
+        if (!hasGps()) requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION), 2)
     }
 
     override fun tile(z: Int, x: Int, y: Int) = tiles.get(z, x, y)
@@ -255,6 +256,8 @@ class MainActivity : Activity(), TripHost {
 
     private fun finishTrip(show: Boolean, at: Long = System.currentTimeMillis()) {
         val t = recorder.finish(at) ?: return
+        countKm(kmCounter.gps(recorder.blindKm))
+        saveBook()
         remember(Park.of(t, gpsSeenAt))
         trackingOff()
         dash.trips.list = listOf(t) + dash.trips.list.filter { it.id != t.id }
@@ -316,6 +319,8 @@ class MainActivity : Activity(), TripHost {
 
     override fun onResume() {
         super.onResume()
+        resumed = true
+        gpsOn()
         syncStorage()
     }
 
@@ -337,9 +342,12 @@ class MainActivity : Activity(), TripHost {
     private val gps = object : LocationListener {
         override fun onLocationChanged(l: Location) {
             if (l.hasAccuracy() && l.accuracy <= 30f) gpsSeenAt = System.currentTimeMillis()
+            if (l.hasSpeed() && l.accuracy <= 30f) dash.onGps(l.speed * 3.6f)
             if (recorder.trip?.demo == true) return
             recorder.onFix(Fix(System.currentTimeMillis(), l.latitude, l.longitude, l.speed, if (l.hasBearing()) l.bearing else null,
                 if (l.hasAccuracy()) l.accuracy else 99f), System.currentTimeMillis())
+            countKm(kmCounter.gps(recorder.blindKm))
+            dash.invalidate()
         }
         // kohne Android versiyalarinda bu metodlar mecburidir
         override fun onProviderEnabled(provider: String) {}
@@ -347,21 +355,40 @@ class MainActivity : Activity(), TripHost {
         @Deprecated("API 29") override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
     }
 
+    private var resumed = false
+
+    private fun countKm(add: Double) {
+        book.counted += add
+        if (book.counted - savedKm >= 0.2) saveBook()
+    }
+
+    /** Ekran acig olanda ve ya trip yazilanda GPS isleyir. */
     @SuppressLint("MissingPermission")
-    private fun trackingOn() {
-        TripService.start(this, hasGps(), Build.VERSION.SDK_INT >= 31 && hasBtPerm())
-        if (gpsOn || recorder.trip?.demo != false || !hasGps()) return
+    private fun gpsOn() {
+        if (gpsOn || !hasGps()) return
         val lm = getSystemService(LocationManager::class.java) ?: return
         try {
             lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, gps)
             gpsOn = true
-            if (!lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) toast("Telefonun GPS-i söndürülüb: marşrut yazılmayacaq.")
-        } catch (e: IllegalArgumentException) { toast("Bu telefonda GPS yoxdur: marşrut yazılmayacaq.") }
+        } catch (_: IllegalArgumentException) {}
+    }
+
+    private fun gpsOff() {
+        if (gpsOn) getSystemService(LocationManager::class.java)?.removeUpdates(gps)
+        gpsOn = false
+    }
+
+    private fun trackingOn() {
+        TripService.start(this, hasGps(), Build.VERSION.SDK_INT >= 31 && hasBtPerm())
+        if (recorder.trip?.demo != false || !hasGps()) return
+        gpsOn()
+        val lm = getSystemService(LocationManager::class.java) ?: return
+        if (!gpsOn) toast("Bu telefonda GPS yoxdur: marşrut yazılmayacaq.")
+        else if (!lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) toast("Telefonun GPS-i söndürülüb: marşrut yazılmayacaq.")
     }
 
     private fun trackingOff() {
-        if (gpsOn) getSystemService(LocationManager::class.java)?.removeUpdates(gps)
-        gpsOn = false
+        if (!resumed) gpsOff()
         TripService.stop(this)
     }
 
@@ -389,6 +416,8 @@ class MainActivity : Activity(), TripHost {
     override fun onPause() {
         prefs.edit().putInt("screen", if (dash.screen == 6) 1 else if (dash.screen == 9) 3 else if (dash.screen >= 4 && dash.screen != 8) 0 else dash.screen).apply()
         saveBook()
+        resumed = false
+        if (recorder.trip == null) gpsOff()
         super.onPause()
     }
 
@@ -411,8 +440,7 @@ class MainActivity : Activity(), TripHost {
         if (!s.demo) engine.feed(if (s.ecu == Link.OK) s.values["0C"]?.let { it > 400 } else null, coolant, now)
         recorder.onSnap(s, now)
         if (fan.feed(coolant, fanTemp(), now)) dash.notice("Ventilyator işə düşməyib ola bilər: ${coolant?.toInt()}°C · yoxlayın", Pal.red)
-        book.counted += kmCounter.feed(s, recorder.trip)
-        if (book.counted - savedKm >= 0.2) saveBook()
+        countKm(kmCounter.feed(s, recorder.blindKm))
 
         val v = TripRecorder.voltOf(s)
         val rpm = if (s.ecu == Link.OK) s.values["0C"] else null
@@ -622,6 +650,7 @@ class MainActivity : Activity(), TripHost {
         when (requestCode) {
             1 -> if (ok) pickDevice()
             2 -> {
+                gpsOn()
                 if (recorder.trip != null) trackingOn()
                 if (recorder.trip?.demo == false && !hasGps()) toast("GPS icazəsi yoxdur: trip marşrutsuz yazılır.")
             }
