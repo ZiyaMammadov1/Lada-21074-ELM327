@@ -40,6 +40,9 @@ class Variant(val name: String, val key: String, val trips: List<RouteTrip>) {
     val km = trips.map { it.km }.average()
     val idle = trips.map { it.idle }.average()
     val approx = trips.any { it.approx }
+    /** Istifadeci oz adini verib (default "Yol N" deyil). */
+    val named = !Regex("Yol \\d+").matches(name)
+    val created = trips.minOf { it.start }
 }
 class Direction(val from: Place, val to: Place, val variants: List<Variant>) {
     val trips = variants.flatMap { it.trips }
@@ -105,6 +108,12 @@ class RouteBook(list: List<RouteTrip> = emptyList(), private val names: Map<Stri
 
     /** Bu yerde nece gedis baslayib ve ya bitib. */
     fun visits(p: Place) = ends.count { it.second === p || it.third === p }
+
+    /** Hesabat ucun: (haradan → haraya, yolun adi). */
+    fun parts(t: RouteTrip): Pair<String, String> {
+        for (dir in directions) for (v in dir.variants) if (t in v.trips) return dir.name to v.name
+        return "Dövrə" to "başladığı yerə qayıdıb"
+    }
 
     fun label(t: RouteTrip): String {
         for (dir in directions) for (v in dir.variants) if (t in v.trips) return "${dir.name} · ${v.name}"

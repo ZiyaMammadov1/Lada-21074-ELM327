@@ -22,6 +22,8 @@ class RoutesScreen(private val d: DashView, private val host: TripHost) {
     private var focus = -1
     /** Yollar bolmesinde secilen yol. */
     private var pick = 0
+    /** 0 hamisi, 1 adli, 2 adsiz, 3 son 24 saatda yaranan. */
+    private var roadFilter = 0
     /** Barmaq xeritenin ustundedirse, surusdurme ve yaxinlasdirma ona gedir. */
     fun mapAt(x: Float, y: Float) = if (shownMap && map.box.contains(x, y)) map else null
     private var kind = 1
@@ -47,7 +49,14 @@ class RoutesScreen(private val d: DashView, private val host: TripHost) {
         shownMap = false
         val dirs = book.directions
         val dir = dirs.getOrNull(if (dirs.isEmpty()) 0 else dirAt % dirs.size)
-        if (tab != 1 && tab != 3) {
+        if (tab == 0) {
+            var fx = 84f
+            for ((i, e) in listOf("Hamısı" to 52f, "Adlı" to 44f, "Adsız" to 50f, "Son 24 saat" to 82f).withIndex()) {
+                chip(c, fx, 62f, e.second, e.first, roadFilter == i) { roadFilter = i; pick = 0; scroll = 0f }
+                fx += e.second + 4f
+            }
+        }
+        if (tab == 2) {
             chip(c, 84f, 62f, 240f, dir?.let { "${it.name}  (${it.trips.size} gediş)" + if (dirs.size > 1) "  ▸" else "" } ?: "İstiqamət yoxdur", false) {
                 if (dirs.isNotEmpty()) { dirAt = (dirAt + 1) % dirs.size; scroll = 0f; pick = 0 }
             }
@@ -61,7 +70,7 @@ class RoutesScreen(private val d: DashView, private val host: TripHost) {
             return
         }
         when (tab) {
-            0 -> roads(c, dir)
+            0 -> roads(c)
             1 -> report(c)
             2 -> timetable(c, dir)
             else -> places(c)
@@ -81,42 +90,45 @@ class RoutesScreen(private val d: DashView, private val host: TripHost) {
     }
 
     /** Solda yollarin siyahisi, sagda xerite; secilen yol qalin cekilir. */
-    private fun roads(c: Canvas, dir: Direction?) {
+    private fun roads(c: Canvas) {
         val colors = intArrayOf(Pal.blue, Pal.red, Pal.purple, Pal.orange, Pal.green)
-        class Row(val title: String, val line1: String, val line2: String, val path: List<Pt>, val key: String?, val name: String, val best: Boolean)
-        val rowsData = if (dir != null) {
-            val fast = dir.variants.minOf { it.dur }
-            dir.variants.map {
-                Row(it.name, "${min(it.dur)} · dayanma ${min(it.idle)}",
-                    "${it.trips.size} gediş · ${String.format(Locale.US, "%.1f km", it.km)}" + (it.liters?.let { l -> " · ${lit(l, it.approx)}" } ?: ""),
-                    it.trips.last().path, it.key, it.name, dir.variants.size > 1 && it.dur == fast)
-            }
-        } else book.trips.takeLast(5).reversed().map {
-            // istiqamet yoxdursa son gedislerin izi gosterilir
-            Row(dateLabel(it.start), min(it.dur), String.format(Locale.US, "%.1f km", it.km), it.path, null, "", false)
+        class Row(val dir: Direction, val v: Variant) {
+            /** Eyni iki yer arasinda basqa yollar da varsa, en tez olani. */
+            val best = dir.variants.size > 1 && v.dur == dir.variants.minOf { it.dur }
+        }
+        val now = System.currentTimeMillis()
+        // butun istiqametlerin yollari, en son gedilen yuxarida
+        val rowsData = book.directions.flatMap { d0 -> d0.variants.map { Row(d0, it) } }.filter {
+            when (roadFilter) { 1 -> it.v.named; 2 -> !it.v.named; 3 -> now - it.v.created < 86_400_000L; else -> true }
+        }.sortedByDescending { r -> r.v.trips.maxOf { it.start } }
+        if (rowsData.isEmpty()) {
+            d.text(c, if (book.directions.isEmpty()) "Eyni yerlər arasında gediş yoxdur" else "Bu filtrə uyğun yol yoxdur", 458f, 240f, 13f, Pal.dim, d.med, Paint.Align.CENTER)
+            return
         }
         if (pick >= rowsData.size) pick = 0
-        rows(c, rowsData.size, 104f, 372f, 64f) { i, y ->
-            val x = rowsData[i]
-            d.rr(c, 92f, y + 2f, 372f, y + 61f, 9f, if (pick == i) withAlpha(colors[i % colors.size], 0.18f) else gray)
-            d.rr(c, 100f, y + 10f, 106f, y + 53f, 3f, colors[i % colors.size])
-            d.text(c, d.fit(x.title, 13f, 190f, d.bold), 114f, y + 21f, 13f, Pal.ink, d.bold)
-            d.text(c, d.fit(x.line1, 11.5f, 250f, d.bold), 114f, y + 39f, 11.5f, if (x.best) Pal.green else d.soft, d.bold)
-            d.text(c, d.fit(x.line2, 10.5f, 250f), 114f, y + 54f, 10.5f, Pal.muted)
-            hit(92f, y, 372f, y + 64f) { pick = i }
-            if (x.key != null) {
-                d.rr(c, 314f, y + 7f, 366f, y + 29f, 7f, withAlpha(Pal.green, 0.18f))
-                d.text(c, "Ad ver", 340f, y + 22f, 10.5f, Pal.green, d.bold, Paint.Align.CENTER)
-                hit(308f, y, 372f, y + 32f) { pick = i; host.rename(listOf(Triple("Yolun adı", x.key, x.name))) }
-            }
+        rows(c, rowsData.size, 104f, 372f, 66f) { i, y ->
+            val x = rowsData[i]; val v = x.v
+            val col = colors[i % colors.size]
+            d.rr(c, 92f, y + 2f, 372f, y + 63f, 9f, if (pick == i) withAlpha(col, 0.18f) else gray)
+            d.rr(c, 100f, y + 10f, 106f, y + 55f, 3f, col)
+            d.text(c, d.fit(v.name, 13f, 190f, d.bold), 114f, y + 21f, 13f, Pal.ink, d.bold)
+            d.text(c, d.fit(x.dir.name, 11f, 250f), 114f, y + 38f, 11f, d.soft)
+            d.text(c, d.fit("${min(v.dur)} · dayanma ${min(v.idle)} · ${v.trips.size} gediş · ${String.format(Locale.US, "%.1f km", v.km)}", 10.5f, 252f),
+                114f, y + 55f, 10.5f, if (x.best) Pal.green else Pal.muted)
+            hit(92f, y, 372f, y + 66f) { pick = i }
+            d.rr(c, 314f, y + 7f, 366f, y + 29f, 7f, withAlpha(Pal.green, 0.18f))
+            d.text(c, "Ad ver", 340f, y + 22f, 10.5f, Pal.green, d.bold, Paint.Align.CENTER)
+            hit(308f, y, 372f, y + 32f) { pick = i; host.rename(listOf(Triple("Yolun adı", v.key, if (v.named) v.name else ""))) }
         }
-        // secilen yol en sonda cekilir ki, ustde qalsin
-        val order = rowsData.indices.sortedBy { if (it == pick) 1 else 0 }
-        val lines = order.map { MapLine(rowsData[it].path, if (it == pick) colors[it % colors.size] else withAlpha(colors[it % colors.size], 0.55f), if (it == pick) 4f else 2f) }
+        val sel = rowsData[pick]
+        val selCol = colors[pick % colors.size]
+        // secilen yol qalin; eyni iki yer arasindaki diger yollar solgun
+        val lines = sel.dir.variants.filter { it !== sel.v }.map { MapLine(it.trips.last().path, withAlpha(Pal.dim, 0.7f), 2f) } +
+            MapLine(sel.v.trips.last().path, selCol, 4f)
         shownMap = true
-        map.fit(RectF(380f, 106f, 824f, 370f), rowsData.flatMap { it.path }, "yol|${dir?.name}|${book.trips.size}")
-        val ends = dir?.let { listOf(Triple(it.from.at, Color.rgb(22, 140, 70), 6.5f), Triple(it.to.at, Color.BLACK, 6.5f)) } ?: emptyList()
-        map.draw(c, lines, ends, dir?.let { listOf(it.from.at to it.from.name, it.to.at to it.to.name) } ?: emptyList())
+        map.fit(RectF(380f, 106f, 824f, 370f), sel.v.trips.last().path, "yol|${sel.v.key}|${book.trips.size}")
+        map.draw(c, lines, listOf(Triple(sel.dir.from.at, Color.rgb(22, 140, 70), 6.5f), Triple(sel.dir.to.at, Color.BLACK, 6.5f)),
+            listOf(sel.dir.from.at to sel.dir.from.name, sel.dir.to.at to sel.dir.to.name))
         map.buttons(c) { l, t, r, b, run -> hit(l, t, r, b, run) }
     }
 
@@ -160,17 +172,19 @@ class RoutesScreen(private val d: DashView, private val host: TripHost) {
         d.text(c, "${list.size} gediş · ${min(list.sumOf { it.dur })} · ${lit(list.sumOf { it.liters }, list.any { it.approx })}",
             818f, 125f, 11.5f, Pal.muted, d.reg, Paint.Align.RIGHT)
         val xs = floatArrayOf(100f, 226f, 560f, 640f, 740f)
-        for ((i, s) in listOf("Gün və çıxış", "Marşrut", "Vaxt", "Dayanma", "Benzin").withIndex()) d.text(c, s, xs[i], 154f, 11f, Pal.muted)
+        for ((i, s) in listOf("Gün və çıxış", "Haradan → haraya · yol", "Vaxt", "Dayanma", "Benzin").withIndex()) d.text(c, s, xs[i], 154f, 11f, Pal.muted)
         if (list.isEmpty()) { d.text(c, "Bu dövrdə gediş yoxdur", 458f, 260f, 13f, Pal.dim, d.med, Paint.Align.CENTER); return }
         val when_ = SimpleDateFormat("dd.MM  HH:mm", Locale.US)
-        rows(c, list.size, 162f, 372f, 30f) { i, y ->
+        rows(c, list.size, 162f, 372f, 42f) { i, y ->
             val t = list[i]
-            d.rr(c, 92f, y + 2f, 824f, y + 28f, 7f, gray)
-            d.text(c, "${DAYS[weekday(t.start)]} ${when_.format(Date(t.start))}", xs[0], y + 20f, 12f, Pal.ink, d.bold)
-            d.text(c, d.fit(book.label(t), 12f, 322f), xs[1], y + 20f, 12f, d.soft)
-            d.text(c, min(t.dur), xs[2], y + 20f, 12f, Pal.ink, d.bold)
-            d.text(c, min(t.idle), xs[3], y + 20f, 12f, d.soft)
-            d.text(c, if (t.taxi) "Taksi" else if (t.liters > 0.005) lit(t.liters, t.approx) else "--", xs[4], y + 20f, 12f, Pal.ink, d.bold)
+            d.rr(c, 92f, y + 2f, 824f, y + 40f, 8f, gray)
+            d.text(c, "${DAYS[weekday(t.start)]} ${when_.format(Date(t.start))}", xs[0], y + 25f, 12f, Pal.ink, d.bold)
+            val (way, road) = book.parts(t)
+            d.text(c, d.fit(way, 12.5f, 322f, d.bold), xs[1], y + 18f, 12.5f, Pal.ink, d.bold)
+            d.text(c, d.fit(road, 10.5f, 322f), xs[1], y + 33f, 10.5f, Pal.muted)
+            d.text(c, min(t.dur), xs[2], y + 25f, 12f, Pal.ink, d.bold)
+            d.text(c, min(t.idle), xs[3], y + 25f, 12f, d.soft)
+            d.text(c, if (t.taxi) "Taksi" else if (t.liters > 0.005) lit(t.liters, t.approx) else "--", xs[4], y + 25f, 12f, Pal.ink, d.bold)
         }
     }
 

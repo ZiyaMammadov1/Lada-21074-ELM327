@@ -287,6 +287,7 @@ class ScreenTest {
         check("xerite", v)
         tap(v, 110f, 120f); check("xerite yaxin", v)
         tap(v, 200f, 200f); check("yol secilib", v)
+        for (x in listOf(160f, 210f, 280f, 105f)) { tap(v, x, 76f); check("yol filtri $x", v) }
         tap(v, 518f, 76f); check("hesabat", v)
         tap(v, 260f, 120f); check("hesabat ay", v)
         tap(v, 644f, 76f); check("cedvel", v)
