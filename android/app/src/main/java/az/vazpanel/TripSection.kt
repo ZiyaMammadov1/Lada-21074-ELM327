@@ -9,24 +9,28 @@ import android.view.MotionEvent
  * bu sinif yalniz tablari cekir ve toxunmani secilmis hisseye otururur.
  */
 class TripSection(private val d: DashView, private val host: TripHost) {
-    val trips = TripsView(d, host)
+    private val filter = TripFilter()
+    val car = ParkView(d, host)
+    val trips = TripsView(d, host, filter, car)
     val places = PlacesView(d, host)
     val roads = RoadsView(d, host)
-    val car = ParkView(d, host)
+    val analysis: AnalysisView = AnalysisView(d, host, filter, { trips.list }) { t -> select(0); trips.open(t) }
     var tab = 0; private set
-    private val views: List<SectionView> = listOf(trips, places, roads, car)
-    private val names = listOf("Gedişlər", "Yerlər", "Yollar", "Maşın")
+    private val views: List<SectionView> = listOf(trips, places, roads, analysis)
+    private val names = listOf("Gedişlər", "Yerlər", "Yollar", "Analiz")
     private val current get() = views[tab]
 
-    /** Yerler ve yollarin ortaq menbeyi. */
+    /** Yerler, yollar ve cixis saatlarinin ortaq menbeyi. */
     var book: RouteBook
         get() = roads.book
-        set(v) { roads.book = v; places.book = v }
+        set(v) { roads.book = v; places.book = v; analysis.book = v }
+
+    fun forget() { trips.forget(); analysis.forget() }
 
     fun select(i: Int) {
         if (tab != i) current.back()
         tab = i
-        if (i == 1 || i == 2) host.loadRoutes()
+        if (i != 0) host.loadRoutes()
         d.invalidate()
     }
 
@@ -46,7 +50,7 @@ class TripSection(private val d: DashView, private val host: TripHost) {
     private var onTabs = false
     fun touch(action: Int, x: Float, y: Float) {
         if (action == MotionEvent.ACTION_DOWN) onTabs = y < 56f
-        if (!onTabs) { current.touch(action, x, y); return }
+        if (!onTabs) { if (tab == 0) trips.route(action, x, y) else current.touch(action, x, y); return }
         if (action == MotionEvent.ACTION_UP && y < 56f && x >= 84f && x < 500f) select(((x - 84f) / 104f).toInt().coerceIn(0, 3))
     }
 }

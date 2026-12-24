@@ -9,7 +9,8 @@ import android.graphics.RectF
 interface PlacesHost : SectionHost {
     fun addPlace(at: Pt)
     fun movePlace(key: String, name: String, to: Pt)
-    fun deletePlace(key: String, name: String)
+    /** Saxlanmis yer: yerini deyismek (move) ve ya silmek. */
+    fun placeMenu(key: String, name: String, move: () -> Unit)
 }
 
 /** Yerler: elave et, bax, adini ve yerini deyis, sil. Gedislere toxunmur. */
@@ -77,14 +78,12 @@ class PlacesView(d: DashView, private val host: PlacesHost) : SectionView(d) {
             d.text(c, "Yer: gedişin başladığı və ya bitdiyi nöqtə", 376f, 86f, 12f, Pal.muted)
             return
         }
-        d.text(c, d.fit(sel.name, 15f, 290f, d.bold), 376f, 87f, 15f, Pal.ink, d.bold)
-        d.text(c, "${book.visits(sel)} dəfə başlayıb/bitib", 820f, 86f, 11f, Pal.muted, d.reg, Paint.Align.RIGHT)
+        d.text(c, d.fit(sel.name, 15f, 440f, d.bold), 376f, 87f, 15f, Pal.ink, d.bold)
         showMap(c, around(sel.at), "yer|${sel.key}|${sel.at.lat},${sel.at.lon}", pins, labels)
         val rename: () -> Unit = { selected = sel.key; host.rename(listOf(Triple("Yerin adı (məsələn: Ev, İş)", sel.key, if (sel.saved) sel.name else ""))) }
         actions(c, 372f, 824f, 342f, if (!sel.saved) listOf(Triple("Ad ver", Pal.green, rename)) else listOf(
             Triple("Adını dəyiş", Pal.green, rename),
-            Triple("Yerini dəyiş", Pal.blue, { startPick(sel.key, sel.at) }),
-            Triple("Sil", Pal.red, { host.deletePlace(sel.key, sel.name) }),
+            Triple("⋯ Daha çox", Pal.muted, { host.placeMenu(sel.key, sel.name) { startPick(sel.key, sel.at) } }),
         ))
     }
 

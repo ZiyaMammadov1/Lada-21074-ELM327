@@ -81,6 +81,31 @@ abstract class SectionView(protected val d: DashView) {
         c.drawRect(x - 18f, y - 1f, x + 18f, y + 1f, p); c.drawRect(x - 1f, y - 18f, x + 1f, y + 18f, p)
     }
 
+    /** Ortaq filtr paneli (Gedisler ve Analiz). */
+    protected fun filterPanel(c: Canvas, f: TripFilter, found: Int, close: () -> Unit) {
+        fun pill(x: Float, y: Float, w: Float, s: String, on: Boolean, run: () -> Unit) {
+            d.rr(c, x, y, x + w, y + 38f, 11f, if (on) withAlpha(Pal.green, 0.22f) else gray)
+            d.text(c, d.fit(s, 13.5f, w - 10f, d.bold), x + w / 2, y + 24f, 13.5f, if (on) Pal.green else d.soft, d.bold, Paint.Align.CENTER)
+            hit(x, y - 3f, x + w, y + 41f, run)
+        }
+        fun label(s: String, y: Float) = d.text(c, s, 100f, y, 12f, Pal.muted, d.bold)
+        d.card(c, 84f, 62f, 832f, 378f)
+        label("Dövr", 86f)
+        for ((i, s) in f.periods.withIndex()) pill(100f + i * 120f, 94f, 112f, s, f.period == i) { f.choose(i) }
+        if (f.period != 0) {
+            pill(590f, 94f, 40f, "‹", false) { f.offset-- }
+            d.text(c, f.title(), 708f, 118f, 13f, Pal.ink, d.bold, Paint.Align.CENTER)
+            pill(776f, 94f, 40f, "›", false) { if (f.offset < 0) f.offset++ }
+        }
+        label("Həftənin günü (bir neçəsini seçmək olar)", 154f)
+        pill(100f, 162f, 84f, "Hamısı", f.days.isEmpty()) { f.days.clear() }
+        for ((i, s) in DAYS.withIndex()) pill(192f + i * 89f, 162f, 82f, s, i in f.days) { if (!f.days.remove(i)) f.days.add(i) }
+        label("Çıxış saatı", 222f)
+        for ((i, s) in f.dayparts.withIndex()) pill(100f + i * 168f, 230f, 160f, s, f.daypart == i) { f.daypart = i }
+        button(c, 524f, 340f, 628f, 370f, "Sıfırla", Pal.muted) { f.reset() }
+        button(c, 636f, 340f, 816f, 370f, "Göstər · $found trip", Pal.green, close)
+    }
+
     /** true = bu toxunma secim sayilmir (mes. qrafikde surusdurme). */
     protected open fun captured(action: Int, x: Float, y: Float) = false
     protected open fun drag(dy: Float) { scroll = (scroll + dy).coerceIn(0f, maxScroll) }

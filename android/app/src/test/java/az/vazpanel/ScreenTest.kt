@@ -29,7 +29,6 @@ class ScreenTest {
         override fun startTrip() {}
         override fun stopTrip() {}
         override fun loadTrip(id: String, done: (TripLog) -> Unit) = done(parseLog(sink.lines.asSequence()))
-        override fun deleteTrip(t: Trip) {}
         override fun askStorage() {}
         override fun loadHealth() {}
         override fun calibrate() {}
@@ -55,13 +54,12 @@ class ScreenTest {
         override fun lastPoint(): Pt? = null
         override fun addPlace(at: Pt) { added = at }
         override fun movePlace(key: String, name: String, to: Pt) {}
-        override fun deletePlace(key: String, name: String) {}
-        override fun mergeRoad(road: Variant, others: List<Variant>) {}
-        override fun splitRoad(road: Variant) {}
-        override fun hideRoad(key: String, hidden: Boolean) {}
         override fun setPark(at: Pt) { picked = at }
         override fun parkHere() {}
-        override fun deletePark() {}
+        override fun tripMenu(t: Trip, previous: Trip?) {}
+        override fun placeMenu(key: String, name: String, move: () -> Unit) {}
+        override fun roadMenu(road: Variant, others: List<Variant>) {}
+        override fun parkMenu(pick: () -> Unit) {}
         var added: Pt? = null
         var picked: Pt? = null
     }
@@ -142,7 +140,7 @@ class ScreenTest {
         tap(v, 600f, 310f)
         check("detal kursor", v)
         for (s in listOf("Gedişat", "Xal", "Xəritə")) { press(v, s); check("detal $s", v) }
-        tap(v, 810f, 82f)
+        press(v, "⤢")
         assertEquals(true, v.trips.wide)
         for (s in listOf("Gedişat", "Xal", "Xəritə")) { press(v, s); check("genis detal $s", v) }
         tap(v, 300f, 310f)
@@ -168,14 +166,14 @@ class ScreenTest {
         v.screen = 3
         v.trips.list = listOf(trip, Trip("trip_b").apply { name = "x"; start = trip.start - 86_400_000; end = start + 3_000_000; km = 12.0 })
         check("siyahi", v)
-        val compareX = chipX(v, "Müqayisə ›")
-        tap(v, compareX.first, compareX.second)
-        assertEquals(true, v.trips.compare)
+        press(v, "Analiz"); assertEquals(3, v.section.tab)
         check("muqayise", v)
+        press(v, "Çıxış saatları"); check("cixis bos", v)
+        press(v, "Probka müqayisəsi")
+        press(v, "Gedişlər")
         v.trips.open(trip)
-        assertEquals(false, v.trips.compare)
         check("detal xerite", v)
-        tap(v, 810f, 82f)
+        press(v, "⤢")
         check("genis xerite", v)
         pinchAndDrag(v)
         check("xerite surusdurulub", v)
@@ -198,8 +196,7 @@ class ScreenTest {
         assertEquals(false, v.trips.filterOpen)
         check("yalniz cersenbe", v)
         for (s in listOf("Gün", "Həftə", "Ay", "Hamısı")) { val at = chipX(v, s); tap(v, at.first, at.second); check("dovr $s", v) }
-        val m = chipX(v, "Müqayisə ›")
-        tap(v, m.first, m.second)
+        press(v, "Analiz")
         check("muqayise filtrli", v)
         v.screen = 0
         v.setObdOff(true); check("obd sonduruLub", v)
@@ -319,22 +316,24 @@ class ScreenTest {
         check("yol yoxdur", v)
         v.section.book = routeBook(mapOf("p:40.4,49.8" to "Mənzil yerləşən bina", "p:40.4,49.9" to "İş yeri, Nizami küçəsi", "v:t30" to "Dairəvi yol"))
         check("yollar", v)
-        for (s in listOf("Adlı", "Adsız", "Yeni", "Gizli", "Hamısı")) { press(v, s); check("yol filtri $s", v) }
-        press(v, "Çıxış saatları"); check("cixis saatlari", v)
+        var cur = "Hamısı"
+        for (s in listOf("Adlı", "Adsız", "Son 24 saat", "Gizlədilən", "Hamısı")) {
+            press(v, "Göstər: $cur  ▾"); check("filtr siyahisi", v)
+            press(v, s); check("yol filtri $s", v); cur = s
+        }
+        press(v, "Analiz"); press(v, "Çıxış saatları"); check("cixis saatlari", v)
         press(v, "Yerlər"); check("yerler", v)
         press(v, "+ Yer əlavə et")
         check("yer secimi", v)
         press(v, "Burada saxla")
         assertTrue(host.added != null)
-        press(v, "Yerini dəyiş"); check("yer deyisme", v)
-        assertEquals(true, v.section.back())
         press(v, "Gedişlər"); assertEquals(0, v.section.tab)
     }
 
-    @Test fun parkingTab() {
+    @Test fun parkingButton() {
         val v = view()
         v.update(snap(now, 5)); v.conOpen = false; v.screen = 3
-        press(v, "Maşın"); assertEquals(3, v.section.tab)
+        press(v, "Maşın"); assertEquals(true, v.trips.parking)
         check("yer yoxdur", v)
         press(v, "Xəritədən seç"); check("secim", v)
         press(v, "Burada saxla")
@@ -343,7 +342,7 @@ class ScreenTest {
         check("yer var", v)
         host.parked = Park(40.4, 49.8, now, true)
         check("gps zeif", v)
-        press(v, "Yerini dəyiş"); check("deyisme", v)
+        press(v, "Maşın"); assertEquals(false, v.trips.parking)
     }
 
     @Test fun ecoPageOpensFromSpeedDial() {

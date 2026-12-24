@@ -251,24 +251,46 @@ class MainActivity : Activity(), TripHost {
 
     override fun movePlace(key: String, name: String, to: Pt) = saveNames(mapOf(key to "", placeKey(to) to name))
 
-    override fun deletePlace(key: String, name: String) {
+    private fun deletePlace(key: String, name: String) {
         AlertDialog.Builder(this).setTitle("Yer silinsin?")
             .setMessage("$name\n\nTrip-lər silinmir. Bu nöqtədə gediş varsa, yer adsız görünəcək.")
             .setPositiveButton("Sil") { _, _ -> saveNames(mapOf(key to "")) }
             .setNegativeButton("Saxla", null).show()
     }
 
-    override fun mergeRoad(road: Variant, others: List<Variant>) {
-        AlertDialog.Builder(this).setTitle("\"${road.name}\" hansı yola qoşulsun?")
-            .setItems(others.map { "${it.name} · ${it.trips.size} gediş" }.toTypedArray()) { _, i ->
-                saveNames(mapOf(RouteBook.mergeKey(road.key) to others[i].key))
-            }
-            .setNegativeButton("Ləğv et", null).show()
+    private fun menu(title: String, items: List<Pair<String, () -> Unit>>) {
+        AlertDialog.Builder(this).setTitle(title)
+            .setItems(items.map { it.first }.toTypedArray()) { _, i -> items[i].second(); dash.invalidate() }
+            .setNegativeButton("Bağla", null).show()
     }
 
-    override fun splitRoad(road: Variant) = saveNames(road.parts.associate { RouteBook.mergeKey(it) to "" })
+    override fun tripMenu(t: Trip, previous: Trip?) = menu(t.label, listOfNotNull(
+        "Adını dəyiş" to { renameTrip(t) },
+        previous?.let { p -> "Əvvəlki trip ilə birləşdir" to { joinTrips(p, t) } },
+        "Sil" to { deleteTrip(t) },
+    ))
 
-    override fun hideRoad(key: String, hidden: Boolean) = saveNames(mapOf(RouteBook.hideKey(key) to if (hidden) "1" else ""))
+    override fun placeMenu(key: String, name: String, move: () -> Unit) = menu(name, listOf(
+        "Yerini xəritədə dəyiş" to move,
+        "Sil" to { deletePlace(key, name) },
+    ))
+
+    override fun roadMenu(road: Variant, others: List<Variant>) = menu(road.name, listOfNotNull(
+        if (others.isEmpty()) null else "Başqa yolla birləşdir" to { mergeRoad(road, others) },
+        if (road.parts.isEmpty()) null else "Birləşdirilənləri ayır" to { saveNames(road.parts.associate { RouteBook.mergeKey(it) to "" }) },
+        (if (road.hidden) "Yenidən göstər" else "Gizlət") to { saveNames(mapOf(RouteBook.hideKey(road.key) to if (road.hidden) "" else "1")) },
+    ))
+
+    private fun mergeRoad(road: Variant, others: List<Variant>) {
+        menu("\"${road.name}\" hansı yola qoşulsun?", others.map { o -> "${o.name} · ${o.trips.size} gediş" to { saveNames(mapOf(RouteBook.mergeKey(road.key) to o.key)) } })
+    }
+
+    override fun parkMenu(pick: () -> Unit) = menu("Maşının yeri", listOf(
+        "Qeyd yaz (mərtəbə, yer)" to { editParkNote() },
+        "Yerini xəritədə dəyiş" to pick,
+        "İndi burada saxladım" to { parkHere() },
+        "Sil" to { deletePark() },
+    ))
 
     // ---------- Masinin yeri (istifadeci emeliyyatlari) ----------
     private fun replacePark(p: Park) {
@@ -298,7 +320,7 @@ class MainActivity : Activity(), TripHost {
         return Pt(l.latitude, l.longitude)
     }
 
-    override fun deletePark() {
+    private fun deletePark() {
         AlertDialog.Builder(this).setTitle("Maşının yeri silinsin?")
             .setPositiveButton("Sil") { _, _ -> replacePark(Park(0.0, 0.0, System.currentTimeMillis(), false, manual = true, cleared = true)) }
             .setNegativeButton("Saxla", null).show()
@@ -369,7 +391,7 @@ class MainActivity : Activity(), TripHost {
             .setMessage("${prev.label}\n\nBu yerdə ${durLabel(now - prev.end)} əvvəl bitib. Davam etsəniz, bir trip olacaq və aradakı vaxt fasilə sayılacaq.")
             .setPositiveButton("Davam etsin") { _, _ ->
                 if (recorder.trip == null) {
-                    routeCache.remove(prev.id); dash.trips.forget()
+                    routeCache.remove(prev.id); dash.section.forget()
                     recorder.reopen(prev, dash.snap, System.currentTimeMillis())
                     dash.trips.list = dash.trips.list.filter { it.id != prev.id }
                     tripStarted("Əvvəlki trip davam edir")
@@ -389,9 +411,8 @@ class MainActivity : Activity(), TripHost {
                     val list = all.filter { it.done && it.demo == demo }
                     runOnUiThread {
                         syncPark(all)
-                        routeCache.remove(first.id); routeCache.remove(second.id); dash.trips.forget()
+                        routeCache.remove(first.id); routeCache.remove(second.id); dash.section.forget()
                         dash.trips.list = list
-                        dash.trips.close()
                         list.firstOrNull { it.id == first.id }?.let { dash.trips.open(it) }
                         loadHealth(); dash.invalidate()
                     }
@@ -443,7 +464,7 @@ class MainActivity : Activity(), TripHost {
         runOnUiThread { done(l) }
     }
 
-    override fun deleteTrip(t: Trip) {
+    private fun deleteTrip(t: Trip) {
         AlertDialog.Builder(this).setTitle("Trip silinsin?").setMessage("${t.label}\n\nBunu geri qaytarmaq olmur.")
             .setPositiveButton("Sil") { _, _ ->
                 store.run {
@@ -453,7 +474,7 @@ class MainActivity : Activity(), TripHost {
                 }
                 loadHealth()
                 dash.trips.list = dash.trips.list.filter { it.id != t.id }
-                dash.trips.close(); dash.invalidate()
+                dash.section.forget(); dash.invalidate()
             }
             .setNegativeButton("Saxla", null).show()
     }
