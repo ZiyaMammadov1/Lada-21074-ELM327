@@ -29,7 +29,7 @@ class TaxiTest {
         assertTrue(t.name.startsWith("Taksi · "))
         assertTrue(Trip.fromJson(t.toJson()).taxi)
         assertNull(fuelTrip(t))
-        assertEquals(0.0, KmCounter().feed(Snap(), t), 0.0)
+        assertEquals(0.0, KmCounter().feed(Snap(), 0.0), 0.0)
         val rt = routeTrip(t, parseLog(lines.asSequence()))!!
         assertTrue(rt.taxi)
         assertNull(Variant("Yol 1", "v:1", listOf(rt)).liters)
