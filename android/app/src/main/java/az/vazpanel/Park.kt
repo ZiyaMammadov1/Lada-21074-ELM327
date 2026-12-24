@@ -22,11 +22,21 @@ class Park(val lat: Double, val lon: Double, val at: Long, val weak: Boolean, va
             return Park(o.getDouble("lat"), o.getDouble("lon"), o.getLong("at"), o.optBoolean("weak"), o.optString("note"))
         }
 
-        /** Yalniz oz masinla heqiqi gedisin sonu. gpsAt: son GPS siqnalinin vaxti (0 = bilinmir). */
-        fun of(t: Trip, gpsAt: Long): Park? {
-            if (t.taxi || t.demo || t.lat1 == 0.0) return null
-            val seen = if (gpsAt > 0) gpsAt else t.lastT.toLong()
-            return Park(t.lat1, t.lon1, t.end.toLong(), t.end.toLong() - seen > 120_000)
+        /**
+         * Yalniz oz masinla heqiqi surusun sonu: masinin axirinci defe suruldüyü yer ve vaxt.
+         * "pv" olmayan kohne trip-lerde bu noqte yazilmayib, onlar ucun gedisin sonu goturulur.
+         */
+        fun of(t: Trip): Park? {
+            if (t.taxi || t.demo) return null
+            t.n["pT"]?.let { at -> return Park(t.n.getValue("pLat"), t.n.getValue("pLon"), at.toLong(), "pWeak" in t.n) }
+            if ("pv" in t.n || t.lat1 == 0.0 || t.totalKm < 0.3) return null
+            return Park(t.lat1, t.lon1, t.end.toLong(), t.end - t.lastT > 120_000)
+        }
+
+        /** Qalan trip-lere gore masinin yeri; eyni qeyddirse, istifadecinin yazdigi qeyd saxlanilir. */
+        fun latest(trips: List<Trip>, old: Park?): Park? {
+            val p = trips.filter { it.done }.mapNotNull { of(it) }.maxByOrNull { it.at } ?: return null
+            return if (old != null && Math.abs(old.at - p.at) < 1000) p.withNote(old.note) else p
         }
     }
 }

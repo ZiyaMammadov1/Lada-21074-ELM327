@@ -39,7 +39,6 @@ class MainActivity : Activity(), TripHost {
     private var bookReady = false
     private val kmCounter = KmCounter()
     private var savedKm = 0.0
-    private var gpsSeenAt = 0L
     private var parked: Park? = null
     private val engine = EngineStart()
     private val fan = FanMonitor()
@@ -163,6 +162,13 @@ class MainActivity : Activity(), TripHost {
         store.savePark(p)
     }
 
+    /** Trip silinende ve ya birlesdirilende yer qalan trip-lerden yeniden hesablanir. */
+    private fun syncPark(trips: List<Trip>) {
+        val p = Park.latest(trips, parked)
+        parked = p
+        if (p == null) store.clearPark() else store.savePark(p)
+    }
+
     override fun park() = parked
 
     @SuppressLint("MissingPermission")
@@ -251,7 +257,7 @@ class MainActivity : Activity(), TripHost {
                         recorder.resume(t, now); trackingOn()
                     } else {
                         recorder.close(t, t.lastT.toLong())
-                        remember(Park.of(t, 0))
+                        remember(Park.of(t))
                     }
                 }
                 dash.trips.list = all.filter { it.done }
@@ -259,6 +265,7 @@ class MainActivity : Activity(), TripHost {
                 if (!bookReady) loaded.counted += book.counted
                 book = loaded; bookReady = true; savedKm = book.counted
                 parked = savedPark
+                syncPark(all)
                 serviceNotice()
                 loadHealth()
                 dash.invalidate()
@@ -305,8 +312,10 @@ class MainActivity : Activity(), TripHost {
                 val demo = second.demo
                 store.run {
                     store.merge(first, second)
-                    val list = store.list().filter { it.done && it.demo == demo }
+                    val all = store.list()
+                    val list = all.filter { it.done && it.demo == demo }
                     runOnUiThread {
+                        syncPark(all)
                         routeCache.remove(first.id); routeCache.remove(second.id); dash.trips.forget()
                         dash.trips.list = list
                         dash.trips.close()
@@ -343,7 +352,7 @@ class MainActivity : Activity(), TripHost {
         val t = recorder.finish(at) ?: return
         countKm(kmCounter.gps(recorder.blindKm))
         saveBook()
-        remember(Park.of(t, gpsSeenAt))
+        remember(Park.of(t))
         trackingOff()
         dash.trips.list = listOf(t) + dash.trips.list.filter { it.id != t.id }
         loadHealth()
@@ -364,7 +373,11 @@ class MainActivity : Activity(), TripHost {
     override fun deleteTrip(t: Trip) {
         AlertDialog.Builder(this).setTitle("Trip silinsin?").setMessage("${t.label}\n\nBunu geri qaytarmaq olmur.")
             .setPositiveButton("Sil") { _, _ ->
-                store.run { store.delete(t.id) }
+                store.run {
+                    store.delete(t.id)
+                    val left = store.list()
+                    runOnUiThread { syncPark(left); dash.invalidate() }
+                }
                 loadHealth()
                 dash.trips.list = dash.trips.list.filter { it.id != t.id }
                 dash.trips.close(); dash.invalidate()
@@ -426,7 +439,6 @@ class MainActivity : Activity(), TripHost {
 
     private val gps = object : LocationListener {
         override fun onLocationChanged(l: Location) {
-            if (l.hasAccuracy() && l.accuracy <= 30f) gpsSeenAt = System.currentTimeMillis()
             if (l.accuracy <= 30f) lastPlace = Pt(l.latitude, l.longitude)
             if (l.hasSpeed() && l.accuracy <= 30f) dash.onGps(l.speed * 3.6f)
             if (recorder.trip?.demo == true) return

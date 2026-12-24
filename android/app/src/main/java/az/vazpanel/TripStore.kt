@@ -91,6 +91,8 @@ class TripStore(@Volatile var dir: File, private val onError: (String) -> Unit) 
         run { dir.mkdirs(); parkFile().writeText(js) }
     }
 
+    fun clearPark() = run { parkFile().delete() }
+
     /** b hissesi a-ya qosulur ve silinir. Yalniz run{} icinden. */
     fun merge(a: Trip, b: Trip) {
         val (t, lines) = mergeTrips(a, load(a.id), b, load(b.id))

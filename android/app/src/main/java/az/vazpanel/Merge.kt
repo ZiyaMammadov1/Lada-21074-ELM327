@@ -22,6 +22,12 @@ fun mergeTrips(a: Trip, la: TripLog, b: Trip, lb: TripLog): Pair<Trip, List<Stri
     t.end = b.end; t.lastT = b.lastT
     if (t.lat0 == 0.0) { t.lat0 = b.lat0; t.lon0 = b.lon0 }
     if (b.lat1 != 0.0) { t.lat1 = b.lat1; t.lon1 = b.lon1 }
+    // masinin son surulduyu yer: ikinci hisseden
+    if ("pv" !in b.n) { t.n.remove("pv"); t.n.remove("pT") }
+    else if ("pT" in b.n) {
+        for (k in listOf("pLat", "pLon", "pT")) t.n[k] = b.n.getValue(k)
+        if ("pWeak" in b.n) t.n["pWeak"] = 1.0 else t.n.remove("pWeak")
+    }
     if (!a.custom && b.custom) { t.custom = true; t.name = b.name }
     if (!t.custom) t.name = tripName(t)
     t.score = if (t.taxi) 0.0 else scoreTrip(t).total ?: 0.0

@@ -216,6 +216,7 @@ class TripRecorder(private val sink: Sink) {
     private var vals: Map<String, Double> = emptyMap()
 
     private var gpsAt = 0L
+    private var driveRun = 0
     private var lastOk = false
     /** OBD olmayanda GPS ile gedilen butun mesafe (sifirlanmir): servis saygaci ucun. */
     var blindKm = 0.0; private set
@@ -247,6 +248,7 @@ class TripRecorder(private val sink: Sink) {
     fun startTaxi(now: Long): Trip {
         val t = Trip(Trip.newId(now))
         t.start = now.toDouble(); t.lastT = t.start; t.taxi = true
+        t.n["pv"] = 1.0
         t.name = tripName(t)
         reset(); trip = t
         linked = true
@@ -258,6 +260,7 @@ class TripRecorder(private val sink: Sink) {
         val t = Trip(Trip.newId(now))
         t.start = now.toDouble(); t.lastT = t.start; t.demo = s.demo
         t.n["vOff"] = voltOff
+        t.n["pv"] = 1.0
         t.name = tripName(t)
         reset(); trip = t
         linked = s.ecu == Link.OK; lostAt = now; lastOk = linked
@@ -288,7 +291,7 @@ class TripRecorder(private val sink: Sink) {
 
     private fun reset() {
         spdAt = 0; mafAt = 0; accAt = 0; accEvAt = 0; brkEvAt = 0; pending = 0.0; sampleAt = 0; saveAt = 0; gpsAt = 0
-        fix = null; brg = null; hot = false; volts = VoltMonitor(); fan = FanMonitor(); dtcs = emptySet(); vals = emptyMap()
+        driveRun = 0; fix = null; brg = null; hot = false; volts = VoltMonitor(); fan = FanMonitor(); dtcs = emptySet(); vals = emptyMap()
     }
 
     /** Ekranda gosterilen canli mesafe (elaqe olmayanda GPS hissesi ile). */
@@ -371,6 +374,8 @@ class TripRecorder(private val sink: Sink) {
                 pending = 0.0
             } else closeGap()
             spdAt = s.spdAt; spd = sp
+            // masin gedir, amma GPS coxdan yoxdur (yeralti parkinq): yadda qalan yer zeifdir
+            if (sp > DRIVE && "fixT" in t.n && now - t.n.getValue("fixT") > 60_000) t.n["pWeak"] = 1.0
             t.lastT = now.toDouble()
             t.maxSpd = max(t.maxSpd, sp)
             harsh(t, s.spdAt, sp, now)
@@ -434,6 +439,10 @@ class TripRecorder(private val sink: Sink) {
     fun onFix(f: Fix, now: Long) {
         val t = trip ?: return
         if (f.acc > 30f || t.paused) return
+        t.n["fixT"] = now.toDouble()
+        // masinin yeri: yalniz ardicil suret olcmeleri surus sayilir (piyada ve GPS sicrayisi yox)
+        driveRun = if (f.spd * 3.6 > DRIVE) driveRun + 1 else 0
+        if (driveRun >= 3) { t.n["pLat"] = f.lat; t.n["pLon"] = f.lon; t.n["pT"] = now.toDouble(); t.n.remove("pWeak") }
         if (t.taxi) {
             // takside dayanma vaxti ve maks suret GPS-den gelir
             val dt = now - gpsAt
@@ -504,6 +513,7 @@ class TripRecorder(private val sink: Sink) {
 
     companion object {
         const val GAP = 8000L
+        const val DRIVE = 10.0
         val KEYS = mapOf("rpm" to "0C", "spd" to "0D", "tmp" to "05", "thr" to "11", "lod" to "04", "maf" to "10", "lam" to "14", "st" to "06", "lt" to "07")
         fun litersPerHour(maf: Double) = maf * 3600 / (14.7 * 745)
         fun voltOf(s: Snap) = s.volt?.let { Regex("[0-9]+(\\.[0-9]+)?").find(it)?.value?.toDoubleOrNull() }
