@@ -38,9 +38,10 @@ class Park(val lat: Double, val lon: Double, val at: Long, val weak: Boolean, va
 
         /** Qalan trip-lere gore masinin yeri; eyni qeyddirse, istifadecinin yazdigi qeyd saxlanilir. */
         fun latest(trips: List<Trip>, old: Park?): Park? {
-            val p = trips.filter { it.done }.mapNotNull { of(it) }.maxByOrNull { it.at } ?: return null
+            val p = trips.filter { it.done }.mapNotNull { of(it) }.maxByOrNull { it.at }
             // elle yazilan (ve ya silinen) qeydi yalniz ondan sonraki surus evez edir
             if (old != null && old.manual) return if (p == null || old.at >= p.at) old else p
+            if (p == null) return null
             return if (old != null && Math.abs(old.at - p.at) < 1000) p.withNote(old.note) else p
         }
     }
