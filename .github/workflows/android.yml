@@ -33,7 +33,16 @@ jobs:
         working-directory: android
         run: |
           grep -E -A2 "^e: |What went wrong" build.log | head -8 | sed "s/^/::error::/" || true
-          grep -rhoE "<failure message=\"[^\"]*" app/build/test-results | cut -c1-1500 | head -8 | sed "s/^/::error::/" || true
+          # hansi test, hansi mesaj ve tetbiqin hansi setri
+          python3 - <<'PY'
+          import glob, re, xml.etree.ElementTree as E
+          for f in glob.glob('app/build/test-results/**/*.xml', recursive=True):
+              for t in E.parse(f).getroot().iter('testcase'):
+                  for x in t.findall('failure'):
+                      at = [l.strip() for l in (x.text or '').splitlines() if 'az.vazpanel' in l][:5]
+                      msg = (x.get('message') or '')[:600]
+                      print('::error::' + re.sub(r'\s+', ' ', t.get('name') + ' | ' + msg + ' | ' + ' <- '.join(at)))
+          PY
       - uses: actions/upload-artifact@v4
         with:
           name: vaz-panel-apk
