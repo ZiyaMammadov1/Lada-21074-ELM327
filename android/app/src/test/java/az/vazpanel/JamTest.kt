@@ -53,7 +53,7 @@ class JamTest {
     }
 
     @Test fun mercatorTileNumbers() {
-        assertEquals(20914, (mercX(49.8671, 16) / 256).toInt())
+        assertEquals(41846, (mercX(49.8671, 16) / 256).toInt())
         assertTrue(mercY(40.5, 16) < mercY(40.4, 16))
         assertEquals(128.0, mercY(0.0, 0), 1e-6)
     }
