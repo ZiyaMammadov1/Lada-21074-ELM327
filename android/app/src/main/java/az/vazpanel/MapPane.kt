@@ -80,9 +80,11 @@ class MapPane(private val d: DashView, private val tile: (Int, Int, Int) -> andr
         p.style = Paint.Style.FILL
         for ((pt, col, r) in dots) { p.color = col; c.drawCircle(x(pt), y(pt), r, p) }
         for ((pt, text) in labels) {
+            val px = x(pt); val py = y(pt)
+            if (!box.contains(px, py)) continue
             val name = d.fit(text, 11f, 120f, d.bold)
             val w = d.textW(name, 11f, d.bold) + 12f
-            val lx = x(pt); val ly = y(pt) - 12f
+            val lx = px.coerceIn(box.left + w / 2, box.right - w / 2); val ly = max(box.top + 17f, py - 12f)
             d.rr(c, lx - w / 2, ly - 16f, lx + w / 2, ly + 1f, 6f, Color.argb(235, 14, 17, 22))
             d.text(c, name, lx, ly - 4f, 11f, Pal.ink, d.bold, Paint.Align.CENTER)
         }
