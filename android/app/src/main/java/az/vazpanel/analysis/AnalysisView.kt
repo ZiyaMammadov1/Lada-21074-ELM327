@@ -140,8 +140,7 @@ class AnalysisView(d: DashView, private val host: AnalysisHost, private val filt
                 if (cell != null) d.text(c, "${Math.round(cell.dur / 60_000)} (${cell.count})", cx + 38f, y + 17f, 11.5f, col, d.bold, Paint.Align.CENTER)
             }
         }
-        val advice = slotAdvice(dir).firstOrNull() ?: "Nəticə üçün eyni gün və vaxtda ən azı 3 gediş lazımdır."
-        d.text(c, d.fit(advice, 12f, 716f, d.med), 100f, 339f, 12f, Pal.ink, d.med)
-        d.text(c, "Dəqiqə (gediş sayı) · yalnız sizin gedişləriniz, canlı tıxac deyil", 100f, 366f, 10f, Pal.dim)
+        slotAdvice(dir).firstOrNull()?.let { d.text(c, d.fit(it, 12f, 716f, d.med), 100f, 339f, 12f, Pal.ink, d.med) }
+        d.text(c, "Dəqiqə (gediş sayı)", 100f, 366f, 10f, Pal.dim)
     }
 }

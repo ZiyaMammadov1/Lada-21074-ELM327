@@ -59,7 +59,6 @@ class ParkView(d: DashView, private val host: ParkHost) : SectionView(d) {
         }
         if (park == null) {
             d.text(c, "Maşının yeri hələ yazılmayıb", 376f, 88f, 15f, Pal.ink, d.bold)
-            d.text(c, "Sürüşdən sonra özü yazılır.", 376f, 108f, 11.5f, d.soft)
         } else {
             val where = if (park.weak) "GPS zəif idi: girişdən əvvəlki yer"
                 else host.parkWhere()?.let { "Sizdən $it" } ?: if (park.manual) "Özünüz qeyd etmisiniz" else "Son sürüş nöqtəsi"

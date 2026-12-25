@@ -57,6 +57,10 @@ class ScreenTest {
         override fun parkHere() {}
         override fun tripMenu(t: Trip, previous: Trip?) {}
         override fun parkMenu(pick: () -> Unit) {}
+        override var rideSleep = true
+        override fun dimScreen(dim: Boolean) {}
+        var finished = 0
+        override fun finishNow() { finished++ }
         var picked: Pt? = null
     }
     private val now = System.currentTimeMillis()
@@ -80,7 +84,7 @@ class ScreenTest {
         v.probe = null
         assertTrue("$name bosdur", texts.size > 5)
         // srift olculeri heqiqi olmalidir, yoxsa ust-uste dusme yoxlamasi hec ne tutmaz
-        assertTrue("srift olculmur", texts.first { it.first == "Diaqnoz" }.second.width() in 30f..60f)
+        if (v.screen != 12) assertTrue("srift olculmur", texts.first { it.first == "Diaqnoz" }.second.width() in 30f..60f)
         val bad = ArrayList<String>()
         for ((s, r) in texts) if (r.left < 0 || r.right > 844 || r.top < 0 || r.bottom > 390) bad += "kenar '$s' $r"
         for (i in texts.indices) for (j in 0 until i) {
@@ -329,6 +333,30 @@ class ScreenTest {
         for ((action, y) in listOf(MotionEvent.ACTION_DOWN to fromY, MotionEvent.ACTION_MOVE to toY, MotionEvent.ACTION_UP to toY)) {
             val e = MotionEvent.obtain(0, 0, action, x * 2, y * 2, 0)
             v.onTouchEvent(e); e.recycle()
+        }
+    }
+
+    @Test fun rideScreenSleepsAndReturns() {
+        val v = view()
+        drive(120)
+        v.update(snap(now, 5)); v.conOpen = false
+        v.openRide()
+        check("yazma ekrani", v)
+        press(v, "⚙"); check("ayar", v)
+        press(v, "Yuxu rejimi"); assertEquals(false, host.rideSleep)
+        v.ride.sleepNow(); assertEquals(false, v.ride.asleep)
+        press(v, "Yuxu rejimi"); assertEquals(true, host.rideSleep)
+        v.ride.sleepNow(); assertTrue(v.ride.asleep)
+        tap(v, 87f, 42f)                       // oyadir, duymeni basmir
+        assertEquals(12, v.screen)
+        assertEquals(false, v.ride.asleep)
+        press(v, "⚙")
+        press(v, "Bitir · basıb saxlayın"); assertEquals(0, host.finished)   // qisa toxunus bitirmir
+        press(v, "‹ Tətbiq"); assertEquals(3, v.screen)
+        for (s in listOf(0, 1, 2, 3, 8)) {
+            v.screen = s; check("yazilir, sehife $s", v)
+            tap(v, v.rideBtn.centerX(), v.rideBtn.centerY())
+            assertEquals(12, v.screen)
         }
     }
 

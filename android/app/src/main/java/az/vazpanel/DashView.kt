@@ -116,10 +116,18 @@ class DashView(
     private val btn = RectF()
     private val tripBtn = RectF(291f, 338f, 625f, 368f)
 
+    // yazma ekrani (screen 12)
+    val ride = Ride(this, host)
+    internal val rideBtn = RectF()
+    private var dimmed = false
+    private val tick = Runnable { invalidate() }
+    fun openRide() { screen = 12; ride.open(); invalidate() }
+
     // qisa bildiris (mes. "Baglanti quruldu")
     private var noteText = ""; private var noteCol = 0; private var noteTill = 0L
     fun notice(s: String, col: Int) {
         noteText = s; noteCol = col; noteTill = System.currentTimeMillis() + 5000
+        if (screen == 12) ride.wake()   // xeberdarliq yuxuda da gorunsun
         invalidate(); postDelayed({ invalidate() }, 5100)
     }
 
@@ -198,7 +206,7 @@ class DashView(
             addJournal("${hms.format(Date(now))} yeniləndi · dövr: ${s.cycleMs} ms")
             lastJournal = now
         }
-        invalidate()
+        if (screen != 12) invalidate()   // yazma ekrani saniyede bir ozu cekilir
     }
 
     private fun addJournal(line: String) {
@@ -259,10 +267,24 @@ class DashView(
         checkReduce(System.currentTimeMillis())
         step(dt)
 
-        c.drawColor(Pal.bg)
+        if (screen == 12 && host.recorder.trip == null) screen = 3
+        val riding = screen == 12
+        val sleeping = riding && ride.asleep
+        if (sleeping != dimmed) { dimmed = sleeping; post { host.dimScreen(sleeping) } }
+        c.drawColor(if (riding) android.graphics.Color.BLACK else Pal.bg)
         k = min(width / W, height / H)
         ox = (width - W * k) / 2f; oy = (height - H * k) / 2f
         c.save(); c.translate(ox, oy); c.scale(k, k)
+        rideBtn.setEmpty()
+        if (riding) {
+            ride.draw(c)
+            if (!sleeping && !ride.menu) drawNotice(c, 76f)   // duymelerin ustunu ortmesin
+            c.restore()
+            // animasiya yoxdur: enerji ucun saniyede bir cekilir
+            removeCallbacks(tick)
+            postDelayed(tick, if (ride.holding) 30L else 1000L)
+            return
+        }
         drawRail(c)
         drawHeader(c)
         when (screen) {
@@ -390,10 +412,7 @@ class DashView(
                 x += pill(c, x, "Telefon ↔ ELM327", st[0], st[1]) + 6f
                 pill(c, x, "ELM327 ↔ ECU", st[2], st[3])
             }
-            1 -> {
-                titleEnd = 88f + text(c, "Sensorlar", 88f, 40f, 22f, Pal.ink, bold)
-                text(c, "Hava · alovlanma · lyambda · yanacaq korreksiyası", titleEnd + 14f, 39f, 11.5f, Pal.muted, med)
-            }
+            1 -> text(c, "Sensorlar", 88f, 40f, 22f, Pal.ink, bold)
             3 -> section.title(c)
             10 -> {
                 text(c, "‹ Geri", 88f, 38f, 13f, Pal.green, bold)
@@ -403,10 +422,7 @@ class DashView(
                 text(c, "‹ Geri", 88f, 38f, 13f, Pal.green, bold)
                 text(c, "Termostat və ventilyator", 142f, 38f, 15f, Pal.ink, bold)
             }
-            8 -> {
-                val e = 88f + text(c, "Servis", 88f, 40f, 22f, Pal.ink, bold)
-                text(c, "Yağ, filtr və şam xatırlatmaları", e + 14f, 39f, 11.5f, Pal.muted, med)
-            }
+            8 -> text(c, "Servis", 88f, 40f, 22f, Pal.ink, bold)
             4 -> {
                 text(c, "‹ Geri", 88f, 38f, 13f, Pal.green, bold)
                 text(c, "Generator və akkumulyator", 142f, 38f, 15f, Pal.ink, bold)
@@ -439,6 +455,17 @@ class DashView(
         c.drawRoundRect(btn, 10f, 10f, p)
         text(c, label, btn.centerX(), 37f, 13f, Pal.ink, bold, Paint.Align.CENTER)
 
+        // trip yazilirsa: status evezine yazma ekranina qayidis
+        val rec = host.recorder.trip
+        if (rec != null) {
+            val s = if (rec.paused) "● Fasilə ›" else "● ${ride.elapsed(rec, System.currentTimeMillis())} ›"
+            val w = textW(s, 13f, bold) + 24f
+            rideBtn.set(btn.left - 10f - w, 16f, btn.left - 10f, 48f)
+            val col = if (rec.paused) Pal.amber else Pal.green
+            rr(c, rideBtn.left, rideBtn.top, rideBtn.right, rideBtn.bottom, 10f, withAlpha(col, 0.18f))
+            text(c, s, rideBtn.centerX(), 37f, 13f, col, bold, Paint.Align.CENTER)
+            return
+        }
         // CANLI + vaxt
         val (word, col) = when {
             obdOff -> "OBD söndürülüb" to Pal.muted
@@ -663,7 +690,6 @@ class DashView(
         val shown = h.trips.takeLast(20)
         if (shown.isEmpty()) {
             text(c, "Hələ uyğun gediş yoxdur", 593f, 222f, 13f, Pal.dim, med, Paint.Align.CENTER)
-            text(c, "Trip yazın: mühərrik ən azı 3 dəqiqə işləməlidir", 593f, 242f, 11f, Pal.dim, reg, Paint.Align.CENTER)
         } else {
             val lo = min(12.8, shown.minOf { it.volt } - 0.2)
             val hi = max(15.0, shown.maxOf { it.volt } + 0.2)
@@ -949,7 +975,6 @@ class DashView(
             for (l in wrap(a, 11.5f, 228f)) { text(c, l, 100f, y, 11.5f, Pal.ink, reg); y += 15f }
             y += 5f
         }
-        text(c, "İsti mühərrik, maşın dayanıb", 100f, 362f, 10.5f, Pal.dim)
 
         card(c, 354f, 62f, 832f, 378f)
         val used = h.trips.filter { it.mean != null && it.dev != null }.takeLast(20)
@@ -992,14 +1017,13 @@ class DashView(
             for (l in wrap(s, size, 228f)) { text(c, l, 100f, y, size, col, reg); y += size + 4f }
             y += 8f
         }
-        if (best == null) para("Ən azı iki sürət aralığında 5 dəqiqəlik sabit sürüş toplanmalıdır.", Pal.ink)
+        if (best == null) para("Hələ məlumat azdır", Pal.ink)
         else {
             para("${String.format(Locale.US, "%.1f", best.l100)} L/100 km", Pal.ink, 15f)
             val o = h.other
             val save = h.saving
             if (o != null && save != null) para("${o.range} əvəzinə ${best.range} km/s ilə 100 km-də ${String.format(Locale.US, "%.1f", save)} L az yandırarsınız.", Pal.ink)
         }
-        para("Yalnız isti mühərrik və 30 saniyəlik sakit sürüş sayılır (sürət ±8 km/s oynaya bilər).", Pal.dim, 10.5f)
 
         card(c, 354f, 62f, 832f, 378f)
         text(c, "Sürət aralığı üzrə sərfiyyat, L/100 km", 372f, 86f, 12.5f, Pal.ink, bold)
@@ -1252,15 +1276,15 @@ class DashView(
         if (cur > 0f) { p.style = Paint.Style.FILL; p.color = Pal.ink; c.drawRect(x0 + 60f, y - 10f, x0 + 66.5f, y + 2f, p) }
     }
 
-    private fun drawNotice(c: Canvas) {
+    private fun drawNotice(c: Canvas, top: Float = 336f) {
         if (System.currentTimeMillis() >= noteTill) return
         val s = fit(noteText, 12.5f, 600f, bold)
         val w = textW(s, 12.5f, bold) + 36f
-        val l = 458f - w / 2
-        rr(c, l, 336f, l + w, 368f, 10f, android.graphics.Color.rgb(28, 32, 38))
+        val l = (if (screen == 12) 422f else 458f) - w / 2
+        rr(c, l, top, l + w, top + 32f, 10f, android.graphics.Color.rgb(28, 32, 38))
         p.style = Paint.Style.STROKE; p.strokeWidth = 1.4f; p.color = noteCol
-        rf.set(l, 336f, l + w, 368f); c.drawRoundRect(rf, 10f, 10f, p)
-        text(c, s, 458f, 356.5f, 12.5f, noteCol, bold, Paint.Align.CENTER)
+        rf.set(l, top, l + w, top + 32f); c.drawRoundRect(rf, 10f, 10f, p)
+        text(c, s, if (screen == 12) 422f else 458f, top + 20.5f, 12.5f, noteCol, bold, Paint.Align.CENTER)
     }
 
     // ================= toxunma =================
@@ -1305,10 +1329,16 @@ class DashView(
         val x = (e.x - ox) / k; val y = (e.y - oy) / k
         val onCon = conX > 0.5f && x >= 350f && y >= 58f
         val onBtn = x >= btn.left - 6f && x <= btn.right + 6f && y >= btn.top - 8f && y <= btn.bottom + 8f
+        if (screen == 12) {
+            ride.touch(e.action, x, y)
+            if (e.action == MotionEvent.ACTION_UP) performClick()
+            return true
+        }
+        val onRide = !rideBtn.isEmpty && x >= rideBtn.left - 4f && x <= rideBtn.right + 4f && y <= 56f
         if (mapGesture(e, x, y)) return true
         if (e.action == MotionEvent.ACTION_DOWN) {
-            toTrips = screen == 3 && x >= 74f && !onCon && !onBtn
-            toService = screen == 8 && x >= 74f && !onCon && !onBtn
+            toTrips = screen == 3 && x >= 74f && !onCon && !onBtn && !onRide
+            toService = screen == 8 && x >= 74f && !onCon && !onBtn && !onRide
             if (toTrips) section.touch(e.action, x, y)
             if (toService) service.touch(e.action, x, y)
             return true
@@ -1324,6 +1354,7 @@ class DashView(
             return true
         }
         if (e.action != MotionEvent.ACTION_UP) return super.onTouchEvent(e)
+        if (onRide) { openRide(); performClick(); return true }
         if (x < 72f) {
             for (i in navY.indices) if (y >= navY[i] - 4f && y <= navY[i] + 62f) { screen = if (i == 4) 8 else i; if (screen == 3) host.loadRoutes(); invalidate() }
         } else if (onBtn) {

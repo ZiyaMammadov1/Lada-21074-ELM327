@@ -83,7 +83,7 @@ class MainActivity : Activity(), TripHost {
         source?.stopSource(); source = null
         recorder.onSnap(Snap(demo = recorder.trip?.demo == true), System.currentTimeMillis())
         dash.setObdOff(true)
-        dash.notice("OBD dayandırıldı · yenidən qoşmaq üçün Adapter düyməsi", Pal.amber)
+        dash.notice("OBD dayandırıldı", Pal.amber)
     }
 
     /** Ilk acilisda lazim olan butun icazeler bir yerde istenilir. */
@@ -109,9 +109,20 @@ class MainActivity : Activity(), TripHost {
 
     override fun tile(z: Int, x: Int, y: Int) = tiles.get(z, x, y)
 
+    // ---------- yazma ekrani ----------
+    override var rideSleep
+        get() = prefs.getBoolean("rideSleep", true)
+        set(v) { prefs.edit().putBoolean("rideSleep", v).apply() }
+
+    override fun dimScreen(dim: Boolean) {
+        window.attributes = window.attributes.apply { screenBrightness = if (dim) 0.01f else -1f }
+    }
+
+    override fun finishNow() = finishTrip(true)
+
     override fun pauseTrip() {
         recorder.pause(System.currentTimeMillis())
-        dash.notice("Fasilə · davam etmək üçün Trip səhifəsinə toxunun", Pal.amber)
+        dash.notice("Fasilə", Pal.amber)
         dash.invalidate()
     }
 
@@ -141,7 +152,6 @@ class MainActivity : Activity(), TripHost {
     override fun editFanTemp() {
         val input = numberInput("Ventilyator neçə °C-də işə düşür", fanTemp().toInt())
         AlertDialog.Builder(this).setTitle("Ventilyator temperaturu")
-            .setMessage("Xəbərdarlıq bundan 5°C yuxarı 1 dəqiqə qalanda verilir.")
             .setView(input)
             .setPositiveButton("Yadda saxla") { _, _ ->
                 val v = input.text.toString().toIntOrNull()
@@ -407,6 +417,7 @@ class MainActivity : Activity(), TripHost {
         if (!recorder.trip!!.demo && !hasGps()) need += listOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
         if (Build.VERSION.SDK_INT >= 33) need += Manifest.permission.POST_NOTIFICATIONS
         if (need.isNotEmpty()) requestPermissions(need.toTypedArray(), 2)
+        dash.openRide()
         dash.notice(message, Pal.green)
     }
 
@@ -455,10 +466,7 @@ class MainActivity : Activity(), TripHost {
 
     override fun askStorage() {
         AlertDialog.Builder(this).setTitle("Trip-lər harada saxlanılsın?")
-            .setMessage("İcazə versəniz, trip-lər telefonun Documents/VAZPanel/trips qovluğunda saxlanılır. " +
-                "Tətbiq silinəndə və ya yenisi quraşdırılanda orada qalır və yenidən görünür.\n\n" +
-                "Android bunun üçün \"bütün fayllara giriş\" icazəsi tələb edir. Tətbiq yalnız öz qovluğundan istifadə edir. " +
-                "İcazəsiz trip-lər tətbiqin daxilində qalır və onunla birlikdə silinir.")
+            .setMessage("İcazə versəniz, trip-lər Documents/VAZPanel qovluğunda qalır. İcazəsiz tətbiq silinəndə itir.")
             .setPositiveButton("İcazə ver") { _, _ ->
                 if (Build.VERSION.SDK_INT >= 30) {
                     try {
@@ -493,6 +501,7 @@ class MainActivity : Activity(), TripHost {
     @Suppress("OVERRIDE_DEPRECATION", "DEPRECATION")
     override fun onBackPressed() {
         when {
+            dash.screen == 12 -> { dash.screen = 3; dash.invalidate() }
             dash.screen >= 4 -> { dash.screen = if (dash.screen == 6) 1 else 0; dash.invalidate() }
             dash.screen == 3 && dash.section.back() -> {}
             recorder.trip != null -> moveTaskToBack(true)   // trip yazilir: tetbiq baglanmir
@@ -580,7 +589,7 @@ class MainActivity : Activity(), TripHost {
     }
 
     override fun onPause() {
-        prefs.edit().putInt("screen", if (dash.screen == 6) 1 else if (dash.screen >= 4 && dash.screen != 8) 0 else dash.screen).apply()
+        prefs.edit().putInt("screen", if (dash.screen == 12) 3 else if (dash.screen == 6) 1 else if (dash.screen >= 4 && dash.screen != 8) 0 else dash.screen).apply()
         saveBook()
         resumed = false
         if (recorder.trip == null) gpsOff()
@@ -766,8 +775,7 @@ class MainActivity : Activity(), TripHost {
         if (cur == null) { toast("Əvvəlcə odometri yazın."); odoDialog(); return }
         val input = numberInput("Dəyişiləndə odometr", book.reading(cur))
         AlertDialog.Builder(this).setTitle("${item.name}: son dəyişiklik")
-            .setMessage("Hansı odometr rəqəmində dəyişilib? Keçmiş dəyişikliyi də yaza bilərsiniz. " +
-                "Bu rəqəm saxlanılır, odometri yeniləyəndə dəyişmir.")
+            .setMessage("Hansı odometr rəqəmində dəyişilib?")
             .setView(input)
             .setPositiveButton("Yadda saxla") { _, _ ->
                 val now = System.currentTimeMillis()

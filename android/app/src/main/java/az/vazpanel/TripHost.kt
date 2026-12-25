@@ -1,7 +1,7 @@
 package az.vazpanel
 
 /** Activity-nin ekranlara verdiyi isler. Trip bolmesinin her hissesi yalniz oz interfeysini gorur. */
-interface TripHost : TripsHost, ParkHost, AnalysisHost {
+interface TripHost : TripsHost, ParkHost, AnalysisHost, RideHost {
     fun loadHealth()
     fun calibrate()
     val book: ServiceBook

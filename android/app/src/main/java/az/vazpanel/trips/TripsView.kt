@@ -345,8 +345,7 @@ class TripsView(d: DashView, private val host: TripsHost, private val filter: Tr
         d.text(c, d.fit(if (parts.isEmpty()) "məlumat yoxdur" else parts.joinToString(" · "), 12f, cx1 - cx0 - w - 12f), cx0 + w + 12f, 357f, 12f, if (noLink) Pal.red else d.soft)
         val at = warns.filter { abs(xOf(it.t) - cx) <= 4f }
         if (at.isNotEmpty()) d.text(c, d.fit(at.joinToString(" · ") { it.msg }, 11f, cx1 - cx0, d.bold), cx0, 373f, 11f, warnCol(at[0]), d.bold)
-        else d.text(c, if (warns.isEmpty()) "Qrafikdə barmağınızı sürüşdürün: xəritədə yeri görünür"
-            else "Xəbərdarlıq: ${warns.size}. Nöqtəyə toxunun.", cx0, 373f, 9.5f, if (warns.isEmpty()) Pal.dim else Pal.amber)
+        else if (warns.isNotEmpty()) d.text(c, "Xəbərdarlıq: ${warns.size}", cx0, 373f, 9.5f, Pal.amber)
     }
 
     private fun warnCol(e: TripEvent) = if (e.msg.startsWith("Xəta kodu")) Pal.yellow else Pal.red
@@ -363,7 +362,6 @@ class TripsView(d: DashView, private val host: TripsHost, private val filter: Tr
         val total = score.total
         if (total == null) {
             empty(c, (dl + dr) / 2, 240f, "Xal üçün məlumat azdır")
-            d.text(c, "(ən azı 0.5 km və 1 dəqiqə lazımdır)", (dl + dr) / 2, 260f, 10.5f, Pal.dim, d.reg, Paint.Align.CENTER); return
         }
         for ((i, s) in score.parts.withIndex()) {
             val y = 190f + i * 25f

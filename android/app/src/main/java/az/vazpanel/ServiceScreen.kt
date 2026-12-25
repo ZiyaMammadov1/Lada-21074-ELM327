@@ -41,8 +41,6 @@ class ServiceScreen(private val d: DashView, private val host: TripHost) {
         val last = book.odo.lastOrNull()
         if (cur == null || last == null) {
             d.text(c, "Hələ yazılmayıb", 100f, 122f, 20f, Pal.amber, d.bold)
-            d.text(c, "Paneldəki rəqəmi daxil edin,", 100f, 148f, 11.5f, d.soft)
-            d.text(c, "xatırlatmalar ondan hesablanacaq.", 100f, 164f, 11.5f, d.soft)
         } else {
             val approx = book.estimated(now) >= 1
             val shown = (if (approx) "≈ " else "") + km((cur % 100_000).toInt().toDouble())
@@ -50,10 +48,7 @@ class ServiceScreen(private val d: DashView, private val host: TripHost) {
             d.text(c, "km", 106f + w, 122f, 12f, Pal.muted)
             d.text(c, "Son yazı: ${km(book.reading(last.km).toDouble())} · ${dateLabel(last.at)}", 100f, 146f, 11f, Pal.muted)
             val f = book.factor()
-            val seen = if (book.odo.size < 2) "Növbəti yazıdan sonra tətbiq nə qədər" to "yol qaçırdığını öyrənəcək."
-                else "Tətbiq yolun ≈${String.format(Locale.US, "%.0f", 100 / f)}%-ni görür," to "qalanı hesaba əlavə olunur."
-            d.text(c, d.fit(seen.first, 11f, 228f), 100f, 170f, 11f, d.soft)
-            d.text(c, d.fit(seen.second, 11f, 228f), 100f, 185f, 11f, d.soft)
+            if (book.odo.size >= 2) d.text(c, "Görünən yol: ≈${String.format(Locale.US, "%.0f", 100 / f)}%", 100f, 170f, 11f, d.soft)
             if (now - last.at > 14 * 86_400_000L) d.text(c, "Odometri yeniləmək vaxtıdır.", 100f, 208f, 11f, Pal.amber, d.bold)
         }
         button(c, 100f, 232f, 328f, 268f, "Odometr yaz", Pal.green) { host.odoDialog() }
