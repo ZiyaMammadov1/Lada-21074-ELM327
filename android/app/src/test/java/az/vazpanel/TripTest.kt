@@ -61,6 +61,41 @@ class TripTest {
         assertTrue(m.log().samples.filter { it.t in (t0 + 63_000)..(t0 + 118_000) }.all { "spd" !in it.v && "lat" in it.v })
     }
 
+    @Test fun gpsDistanceSurvivesAppRestartWithoutAdapter() {
+        val m = Mem(); val r = TripRecorder(m)
+        r.start(t0, Snap())
+        fun fix(i: Int) = Fix(t0 + i * 1000L, 40.0 + i * 20 / 111_195.0, 49.0, 20f, 0f, 5f)
+        for (i in 0..100) r.onFix(fix(i), t0 + i * 1000L)
+        // tetbiq baglanir: yalniz yazilmis yekun qalir
+        val saved = Trip.fromJson(m.last)
+        assertTrue("saved ${saved.totalKm}", saved.totalKm > 1.7)
+        val r2 = TripRecorder(m)
+        r2.resume(saved, t0 + 150_000)
+        for (i in 150..200) r2.onFix(fix(i), t0 + i * 1000L)
+        val t = r2.finish(t0 + 201_000)!!
+        assertEquals(3.0, t.totalKm, 0.1)          // 100 + 50 san, 20 m/san
+    }
+
+    @Test fun lostDistanceIsRestoredFromSamples() {
+        fun log(vararg lines: String) = parseLog(lines.asSequence())
+        fun km(i: Int, v: Double) = sampleLine(t0 + i * 1000L, hashMapOf("km" to v))
+        val app = eventLine(TripEvent(t0 + 30_000, Ev.APP, "yeniden"))
+
+        // yeniden acilma: 6.4 km itib, sonra daha 1 km gedilib
+        val a = Trip("a").apply { gapKm = 1.0 }
+        assertEquals(6.4, repairKm(a, log(km(10, 3.0), km(20, 6.4), app, km(40, 0.0), km(50, 1.0))), 1e-9)
+        assertEquals(7.4, a.totalKm, 1e-9)
+
+        // tetbiq acilmadan baglanib: yekun 0, setirlerde 4 km
+        val b = Trip("b")
+        repairKm(b, log(km(10, 2.0), km(20, 4.0)))
+        assertEquals(4.0, b.totalKm, 1e-9)
+
+        // saglam trip deyismir
+        val c = Trip("c").apply { this.km = 5.0 }
+        assertEquals(0.0, repairKm(c, log(km(10, 2.0), km(20, 5.1))), 1e-9)
+    }
+
     @Test fun startBeforeAdapterConnects() {
         val m = Mem(); val r = TripRecorder(m)
         r.start(t0, Snap())

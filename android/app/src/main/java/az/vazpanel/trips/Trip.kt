@@ -347,6 +347,7 @@ class TripRecorder(private val sink: Sink) {
         if (t.paused) return
         if (!ok) {
             if (linked) {
+                closeGap()   // adapter itdi: yigilan GPS yolu derhal tripe yazilir
                 val why = s.console.lastOrNull { it.kind == LK.ERR }?.text?.trim()
                 event(now, Ev.LOST, "Bağlantı itdi" + (if (why.isNullOrBlank()) "" else ": $why"))
                 linked = false; lostAt = now; t.lostN += 1
@@ -483,7 +484,9 @@ class TripRecorder(private val sink: Sink) {
             }
             if (!t.taxi && stale(now)) blindKm += d
             t.gpsKm += d
-            if (t.taxi) t.gapKm += d else pending += d
+            // adapter yoxdursa yol derhal tripe yazilir: tetbiq baglansa da itmir.
+            // Adapter qosuludursa muveqqeti saxlanilir ki, OBD ile iki defe sayilmasin.
+            if (t.taxi) t.gapKm += d else if (linked) pending += d else { closeGap(); t.gapKm += d }
             if (d > 0.003) brg = f.brg?.toDouble() ?: bearing(p.lat, p.lon, f.lat, f.lon)
             t.lastT = now.toDouble()
         }
@@ -515,6 +518,7 @@ class TripRecorder(private val sink: Sink) {
     /** Yekun: ad, xal. Tetbiq olduyu ucun yarimciq qalan trip-ler ucun de istifade olunur. */
     fun close(t: Trip, end: Long) {
         t.end = end.toDouble(); t.done = true
+        t.n["kmFix"] = 1.0
         if (t.paused) t.pauseAt = 0.0
         if (!t.custom) t.name = tripName(t)
         t.score = if (t.taxi) 0.0 else scoreTrip(t).total ?: 0.0
@@ -528,4 +532,28 @@ class TripRecorder(private val sink: Sink) {
         fun litersPerHour(maf: Double) = maf * 3600 / (14.7 * 745)
         fun voltOf(s: Snap) = s.volt?.let { Regex("[0-9]+(\\.[0-9]+)?").find(it)?.value?.toDoubleOrNull() }
     }
+}
+
+/**
+ * Kohne sehv: adaptersiz GPS yolu yalniz yaddasda yigilirdi ve tetbiq baglananda yekundan itirdi.
+ * Yazilmis setirlerde "o ana qeder km" qalib, yekun onlardan berpa olunur. Qaytarir: elave olunan km.
+ */
+fun repairKm(t: Trip, log: TripLog): Double {
+    if (t.taxi) return 0.0
+    val km = log.samples.mapNotNull { s -> s.v["km"]?.let { s.t to it } }
+    if (km.isEmpty()) return 0.0
+    var lost = 0.0
+    // her yeniden acilmada reqem asagi dusub: dusen hisse itmis yoldur
+    for (e in log.events) {
+        if (e.type != Ev.APP) continue
+        val before = km.lastOrNull { it.first < e.t }?.second ?: continue
+        val after = km.firstOrNull { it.first >= e.t }?.second ?: t.totalKm
+        if (before - after > 0.05) lost += before - after
+    }
+    // tetbiq acilmadan baglanmis trip-ler: setirlerdeki en boyuk reqem yekundan cox ola biler
+    val top = km.maxOf { it.second }
+    if (top - (t.totalKm + lost) > 0.5) lost = top - t.totalKm
+    if (lost <= 0.05) return 0.0
+    t.gapKm += lost
+    return lost
 }

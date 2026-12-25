@@ -322,6 +322,12 @@ class MainActivity : Activity(), TripHost {
         val isDemo = prefs.getString("dev", null) == "demo"
         store.run {
             val all = try { store.list() } catch (_: Exception) { emptyList() }
+            // itmis mesafe bir defe berpa olunur
+            for (t in all) if (t.done && "kmFix" !in t.n) try {
+                if (repairKm(t, store.load(t.id)) > 0 && !t.taxi) t.score = scoreTrip(t).total ?: 0.0
+                t.n["kmFix"] = 1.0
+                store.summary(t)
+            } catch (_: Exception) {}
             val loaded = store.loadBook()
             val savedPark = store.loadPark()
             runOnUiThread {
