@@ -364,11 +364,14 @@ class DashView(
     // ---------- menyu ----------
     private val navY = floatArrayOf(14f, 80f, 146f, 212f, 278f)
     private val navLabel = arrayOf("Panel", "Sensor", "Diaqnoz", "Trip", "Servis")
+    /** QuraÅdirilmis versiya; menyunun altinda yazilir. */
+    private val version = "v" + ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName
 
     private fun drawRail(c: Canvas) {
         p.style = Paint.Style.FILL; p.color = Pal.rail
         c.drawRect(-ox / k - 2f, -oy / k - 2f, 72f, H + oy / k + 2f, p)
         p.color = Pal.line; c.drawRect(72f, -oy / k - 2f, 73f, H + oy / k + 2f, p)
+        text(c, version, 36f, 372f, 10f, Pal.muted, reg, Paint.Align.CENTER)
         for (i in navY.indices) {
             val y = navY[i]
             val on = i == (if (screen == 8) 4 else if (screen == 6) 1 else if (screen >= 4) 0 else screen)
