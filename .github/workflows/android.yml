@@ -18,8 +18,21 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
+      - name: Imza acari
+        env:
+          KS_B64: ${{ secrets.KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          if [ -n "$KS_B64" ] && [ -n "$KS_PASS" ]; then
+            echo "$KS_B64" | tr -d "[:space:]" | base64 -d > "$RUNNER_TEMP/vaz.p12"
+            echo "VAZ_KEYSTORE=$RUNNER_TEMP/vaz.p12" >> "$GITHUB_ENV"
+          else
+            echo "::warning::Imza sirri yoxdur: APK muveqqeti acarla imzalanir"
+          fi
       - name: Testler ve APK
         working-directory: android
+        env:
+          VAZ_KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
         run: |
           set -o pipefail
           run() { gradle testDebugUnitTest assembleDebug --no-daemon 2>&1 | tee build.log; }
@@ -43,6 +56,11 @@ jobs:
                       msg = (x.get('message') or '')[:600]
                       print('::error::' + re.sub(r'\s+', ' ', t.get('name') + ' | ' + msg + ' | ' + ' <- '.join(at)))
           PY
+      - name: Imza yoxlamasi
+        working-directory: android
+        run: |
+          tool=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner
+          echo "::notice::Imza $("$tool" verify --print-certs app/build/outputs/apk/debug/*.apk | grep -m1 "SHA-256")"
       - uses: actions/upload-artifact@v4
         with:
           name: vaz-panel-apk
