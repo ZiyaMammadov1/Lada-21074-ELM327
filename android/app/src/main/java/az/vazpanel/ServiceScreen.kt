@@ -4,7 +4,6 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
 import android.view.MotionEvent
-import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.max
 
@@ -47,8 +46,6 @@ class ServiceScreen(private val d: DashView, private val host: TripHost) {
             val w = d.text(c, shown, 100f, 122f, 28f, Pal.ink, d.bold)
             d.text(c, "km", 106f + w, 122f, 12f, Pal.muted)
             d.text(c, "Son yazı: ${km(book.reading(last.km).toDouble())} · ${dateLabel(last.at)}", 100f, 146f, 11f, Pal.muted)
-            val f = book.factor()
-            if (book.odo.size >= 2) d.text(c, "Görünən yol: ≈${String.format(Locale.US, "%.0f", 100 / f)}%", 100f, 170f, 11f, d.soft)
             if (now - last.at > 14 * 86_400_000L) d.text(c, "Odometri yeniləmək vaxtıdır.", 100f, 208f, 11f, Pal.amber, d.bold)
         }
         button(c, 100f, 232f, 328f, 268f, "Odometr yaz", Pal.green) { host.odoDialog() }

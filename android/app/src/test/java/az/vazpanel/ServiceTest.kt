@@ -11,19 +11,12 @@ class ServiceTest {
 
     private fun book() = ServiceBook().apply { addOdo(50_000.0, 0) }
 
-    @Test fun missedKilometresAreScaledByOdometer() {
+    @Test fun onlyRecordedKilometresAreAdded() {
         val b = book()
         b.counted = 100.0; b.addOdo(50_300.0, day)          // tetbiq 300 km-den 100-nu gorub
-        assertEquals(3.0, b.factor(), 1e-9)
-        b.counted = 110.0
-        assertEquals(50_330.0, b.current(day)!!, 1e-6)
-    }
-
-    @Test fun daysFillInWhenAppWasNotUsed() {
-        val b = book()
-        b.addOdo(50_400.0, 10 * day)
-        assertEquals(40.0, b.daily()!!, 1e-9)
-        assertEquals(50_600.0, b.current(15 * day)!!, 1e-6)
+        b.counted = 130.9
+        assertEquals(50_330.9, b.current(day)!!, 1e-6)      // vurulmur
+        assertEquals(50_330.9, b.current(15 * day)!!, 1e-6) // gunler kecdikce artmir
     }
 
     @Test fun rolloverAndCorrections() {

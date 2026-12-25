@@ -13,8 +13,8 @@ android {
         applicationId = "az.vazpanel"
         minSdk = 24
         targetSdk = 34
-        versionCode = 35
-        versionName = "0.35"
+        versionCode = 36
+        versionName = "0.36"
     }
     // Daimi imza acari (GitHub sirrinden): yeni APK kohnenin ustune "yenileme" kimi qurasdirilir.
     // Sirr yoxdursa adi debug acari islenir.

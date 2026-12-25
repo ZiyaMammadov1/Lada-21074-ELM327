@@ -5,7 +5,7 @@ import org.json.JSONObject
 import kotlin.math.floor
 import kotlin.math.max
 
-// Servis xatirlatmalari. Esas menbe masinin odometridir; tetbiq yalniz iki yazi arasindaki yolu texmin edir.
+// Servis xatirlatmalari. Esas menbe masinin odometridir; tetbiq son yazidan sonra yazdigi km-i elave edir.
 // Butun km-ler "umumi" saxlanilir: odometr 99 999-dan sifira kecende 100 000 elave olunur.
 
 const val SOON_KM = 500.0
@@ -62,30 +62,10 @@ class ServiceBook {
         while (odo.size > 30) odo.removeAt(0)
     }
 
-    /** Tetbiqin her 1 km-i nece real km-dir (1..10). */
-    fun factor(): Double {
-        var real = 0.0; var seen = 0.0
-        for (i in max(1, odo.size - 5) until odo.size) {
-            real += odo[i].km - odo[i - 1].km
-            seen += odo[i].counted - odo[i - 1].counted
-        }
-        return if (seen >= 5) (real / seen).coerceIn(1.0, 10.0) else 1.0
-    }
-
-    /** Odometr yazilarindan gundelik orta yol; en azi 3 gunluk araliq lazimdir. */
-    fun daily(): Double? {
-        val last = odo.lastOrNull() ?: return null
-        val first = odo.firstOrNull { last.at - it.at <= 90 * DAY } ?: return null
-        val days = (last.at - first.at) / DAY.toDouble()
-        return if (days >= 3) (last.km - first.km) / days else null
-    }
-
-    /** Son yazidan sonra texmin edilen yol: iki hesabdan boyuyu (yagi tez deyismek gecden yaxsidir). */
+    /** Son yazidan sonra tetbiqin ozunun yazdigi yol. Vurma ve gunluk orta ile texmin yoxdur. */
     fun estimated(now: Long): Double {
         val last = odo.lastOrNull() ?: return 0.0
-        val byCount = max(0.0, counted - last.counted) * factor()
-        val byDays = (daily() ?: 0.0) * max(0L, now - last.at) / DAY
-        return max(byCount, byDays)
+        return max(0.0, counted - last.counted)
     }
 
     fun current(now: Long): Double? = odo.lastOrNull()?.let { it.km + estimated(now) }
